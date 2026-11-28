@@ -2,6 +2,8 @@
 
 This document describes the intelligent caching system implemented in renAI, including how cache keys are generated, how provider-model awareness works, and how cache invalidation is handled.
 
+> Return to the [README](../README.md) or browse the [Documentation Index](index.md).
+
 ---
 
 ## Overview
@@ -151,7 +153,7 @@ Cache/
 └── metadata/         # Legacy metadata cache files (*.json) - fallback only
 ```
 
-renAI writes to SQLite first and falls back to legacy files only when SQLite is unavailable. Legacy files remain for backward compatibility during migration.
+renAI writes to SQLite first and falls back to legacy files only when SQLite is unavailable. Legacy files remain for backward compatibility during migration. The SQLite schema version (`PRAGMA user_version = 2`) tracks structural format upgrades, and both `text_cache` and `metadata_cache` are bounded to at most 5,000 rows per table (pruning oldest entries on open). Concurrent identical metadata requests also share a single in-flight extraction call.
 
 ### Cache Contents
 
@@ -264,7 +266,7 @@ $ renai process "C:/Photos" --rename-images --provider openrouter --model openai
 from renai.cache.manager import (
     CacheSource,         # Persisted provenance returned alongside a metadata hit
     MetadataCacheKey,    # Structured metadata key (file_hash, provider, model, mode, use_vision)
-    TextCacheKey,        # Structured text key (file_hash, ocr, mutool)
+    TextCacheKey,        # Structured text key (file_hash, fallback, settings_fingerprint)
     clear_all_cache,     # Clear text, metadata and ocr_debug caches
     read_metadata_cache, # Returns (metadata | None, CacheSource | None)
     read_text_cache,
@@ -352,4 +354,4 @@ renai cache
 
 ## Status
 
-Last updated: 2026-11-24
+Last updated: 2026-11-28

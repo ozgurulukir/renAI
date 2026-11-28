@@ -3,6 +3,8 @@
 
 This document outlines privacy considerations, data handling practices, and recommendations for using renAI securely.
 
+> Return to the [README](../README.md) or browse the [Documentation Index](index.md).
+
 ---
 
 ## 📋 Overview
@@ -42,7 +44,7 @@ When using cloud LLM providers (DeepInfra, OpenRouter, OpenAI), the following da
 
 ### What is NOT Sent
 
-- Original document binary files (except when sampled for Vision)
+- Original document binary files (except when sampled for Vision; Office and Vision image inputs are also capped at 50 MiB locally)
 - Embedded files/attachments inside PDFs
 - File paths (unless they appear in extracted text)
 - Metadata not relevant to the renaming task
@@ -126,7 +128,7 @@ renai cache
 2. **Exclude from backups**: Consider excluding the OS-specific cache directory from automated backups.
 3. **Regular cleanup**: Clear cache periodically, especially after processing sensitive documents.
 4. **Encrypted storage**: Store cache on encrypted drives if possible.
-5. **Undo history**: `undo`/`undo-last` operations are recorded in `undo_history.json` in the cache directory. Clear cache if you want to remove this history.
+5. **Undo history**: `undo`/`undo-last` operations are recorded in `undo_journal.jsonl` (retaining up to 100 runs; legacy `undo_history.json` is read as fallback) inside the cache directory. Delete this file or clear cache if you want to remove operation history.
 
 ---
 
@@ -257,13 +259,14 @@ uv run renai process "C:/Books" --mode rename
 
 ### 6. Audit Log Review
 
-Enable logging and review regularly:
+Enable debug logging and review `evaluation.log` in your OS application data directory (`~/.local/share/renAI/evaluation.log` on Linux, `~/Library/Application Support/renAI/evaluation.log` on macOS, `%LOCALAPPDATA%\renAI\evaluation.log` on Windows):
 
 ```bash
-# Check evaluation.log for processing history
-cat evaluation.log
+# Linux / macOS example
+cat ~/.local/share/renAI/evaluation.log
 
-# Review console output for errors
+# Enable verbose stderr logging during a run
+RENAI_LOG_LEVEL=DEBUG uv run renai process "/path/to/books" --dry-run
 ```
 
 ---

@@ -1,34 +1,39 @@
 # renAI Documentation
 
-Welcome to the official documentation for **renAI**, the AI-powered document and image organizer.
+Welcome to the documentation for **renAI**, the AI-powered document and image organizer.
 
-`renAI` uses Large Language Models (LLMs) and OCR to intelligently rename and organize your digital library.
+> Return to the [Main README](../README.md).
 
-## 📖 Navigation
+## Documentation Map (Diátaxis)
+
+### How-to Guides
+
+Task-oriented recipes for solving specific workflows:
+
+- [How-to Guides](guides.md) - Vision fallback vs. OCR, image renaming, local LLMs (Ollama / LM Studio), head-tail
+  sampling, benchmarking, and safe previews.
 
 ### Reference
 
-- [Caching Strategy](CACHING_STRATEGY.md) - cache keys, provenance validation, invalidation, and troubleshooting.
-- [Privacy & Data Retention](PRIVACY.md) - what is sent to LLM providers and how local data is stored.
+Exact technical specifications and configuration options:
+
+- [CLI Reference](cli-reference.md) - All `renai` commands, options, operating modes, filename patterns, and exit
+  codes.
+- [Configuration Reference](configuration.md) - Settings precedence, environment variables, `settings.toml`,
+  `secrets.toml`, `categories.toml`, `folder_rules.toml`, and `eval_models.toml`.
+- [Caching Strategy](CACHING_STRATEGY.md) - SQLite WAL cache keys, provenance validation, invalidation rules, and
+  troubleshooting.
+- [Privacy & Data Retention](PRIVACY.md) - Data sent to LLM providers, local vs. cloud guidance, and compliance.
 
 ### Explanation
 
-- [Development Insights](insights.md) - technical decisions and lessons learned during development.
+Architecture context and technical rationale:
 
-### Project
+- [Development Insights](insights.md) - Design lessons and architectural decisions discovered during development.
 
-- [README](../README.md) - installation, configuration, and usage.
-- [Contributing](../CONTRIBUTING.md) - development environment and pull request process.
-- [Security Policy](../SECURITY.md) - supported versions and vulnerability reporting.
-- [Changelog](../CHANGELOG.md) - release history.
+### Project & Community
 
----
-
-## ✨ Key Features
-
-- **AI-Driven Metadata**: Automated titles, authors, and dates.
-- **Vision Mode**: Process scanned PDFs and images using multimodal AI.
-- **Smart Caching**: Efficient processing with SHA256-based cache tracking.
-- **Multi-Format**: Supports PDF, EPUB, DOCX, and common image formats.
-
-For detailed usage instructions, please visit the [main repository README](../README.md).
+- [README](../README.md) - Project overview, quickstart installation, and feature highlights.
+- [Contributing](../CONTRIBUTING.md) - Development setup, testing, linting (`ruff`, `pyright`, `rumdl`), and PR flow.
+- [Security Policy](../SECURITY.md) - Supported versions, vulnerability reporting, and API key handling.
+- [Changelog](../CHANGELOG.md) - Release history.

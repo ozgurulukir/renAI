@@ -30,29 +30,32 @@ This project uses [Astral uv](https://docs.astral.sh/uv/) for dependency managem
 
 ## 🧪 Running Tests
 
-We value stability. Please ensure all tests pass before submitting a pull request.
+We value stability. Please ensure all tests pass before submitting a pull request. Note that `mutool` render tests require `mupdf-tools` (or MuPDF's `mutool` binary on `PATH`).
 
 ```bash
 uv run pytest tests/ -v
 ```
 
-To run tests with coverage:
+To run tests with coverage (CI enforces `--cov-fail-under=90`):
 
 ```bash
-uv run pytest tests/ --cov=src/renai
+uv run pytest tests/ -v --tb=short --cov=src/renai --cov-report=term-missing --cov-fail-under=90
 ```
 
-## 🧹 Code Quality
+## 🧹 Code & Docs Quality
 
-We use `ruff` for linting and formatting, and `pyright` for type checking.
+We use `ruff` for Python linting/formatting, `pyright` for type checking, and `rumdl` (configured in `.rumdl.toml`) for Markdown linting.
 
 ```bash
-# Linting & Formatting
-uv run ruff check .
-uv run ruff format .
+# Linting & Formatting (matching CI)
+uv run ruff check src/ tests/
+uv run ruff format --check src/ tests/
 
 # Type Checking
 uv run pyright src/renai
+
+# Markdown Linting
+rumdl check .
 ```
 
 ## 🚀 Pull Request Process

@@ -2,6 +2,8 @@
 
 This document captures critical technical lessons and architectural insights discovered during the development of renAI.
 
+> Return to the [README](../README.md) or browse the [Documentation Index](index.md).
+
 ## [Environment]: Windows AppData Nesting (platformdirs)
 
 **Problem:** Windows `platformdirs` was creating nested directories like `C:\Users\...\AppData\Local\renAI\renAI`, causing configuration files to be missed or misplaced.
