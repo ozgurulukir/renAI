@@ -1,323 +1,118 @@
-# Repository Guidelines
+# AGENTS.md
+
+Guidance for coding agents working on **renAI** (Python 3.12+ async CLI tool that renames and organizes PDFs, e-books, Office docs, plain text, and images via LLMs and OCR).
 
 ## Project Overview
 
-**renAI** is a Python CLI tool that automatically renames and organizes digital files (PDFs, EPUBs, images, Office docs) using LLMs and OCR. It extracts metadata (title, author, year, category, language) via text extraction or vision-capable models, then produces consistent, descriptive filenames.
+- **Package**: `renai` (`src/renai/`, `src-layout` with Hatchling, version in `src/renai/__init__.py`)
+- **CLI Entry Point**: `renai.cli:app` (Typer)
+- **Docs**: User guides and references live in [`docs/`](docs/index.md) and [`README.md`](README.md); internal settings schema lives in `src/renai/config/settings.default.toml`.
 
-- **Version**: 2.5.0
-- **Python**: 3.12+ (CI matrix: 3.12)
-- **License**: MIT
-- **Entry point**: `renai.cli:app` (Typer)
+### Core Pipeline & Module Seams
 
-## Architecture & Data Flow
-
-```
-CLI (Typer)
-  |
-  v
-Orchestrator (processors/orchestrator.py)
-  |-- setup_engines() -> OCREngine, LLMEngine, BookProcessor
-  |-- collect_files()  -> list[Path]
-  |
-  v
-BookProcessor (processors/book.py)  [per-file async]
-  |-- TextExtractor -> extract text (PDF/EPUB/Office/plain)
-  |     |-- BaseExtractor subclasses (pymupdf, pdfplumber, pypdf, pypdfium2)
-  |     |-- OCREngine fallback (Tesseract + optional mutool)
-  |-- LLMEngine -> get_book_metadata() / get_image_metadata()
-  |     |-- Prompt template composition (prompts/*.txt)
-  |     |-- JSON extraction -> Pydantic validation (SSoT)
-  |     |-- Refinement pass ("Senior Editor" persona)
-  |-- VisualProcessor -> vision-based fallback for PDFs/images
-  |
-  v
-Cache Manager (cache/manager.py)  [SHA256-based, thread-safe]
-  |-- Text cache (extracted text)
-  |-- Metadata cache (per provider/model)
-  |
-  v
-Filename Builder (filename/builder.py)
-  |
-  v
-File Operations (file_ops/operations.py) -> safe_move_file / safe_copy_file
+```text
+CLI (cli.py)
+  -> Orchestrator (processors/orchestrator.py)
+       |-- setup_engines() -> OCREngine, LLMEngine, BookProcessor
+       |-- collect_files() -> excludes Quarantine dirs via resolved paths
+       -> BookProcessor (processors/book.py) [per-file async]
+            |-- TextExtractor (processors/text_extractor.py)
+            |     |-- PDF backends (extractors/pdf_extractors.py: pymupdf, pdfplumber, pypdf, pypdfium2)
+            |     |-- OCREngine (engines/ocr.py) + PageRenderer seam (engines/render.py: mutool / pymupdf)
+            |-- VisualProcessor (processors/visual.py) -> PageRenderer + vision LLM
+            |-- LLMEngine (engines/llm.py) -> two-pass extraction + Senior Editor refinement
+            |-- Cache (cache/manager.py + cache/middleware.py) [SQLite WAL, SHA256-keyed, single-flight]
+            |-- Filename Builder (filename/builder.py) -> strict BaseMetadata templates/patterns
+            |-- FileOrganizer (file_ops/organizer.py) -> safe_move_file / safe_copy_file (file_ops/operations.py)
 ```
 
-**Key flows:**
+## Setup Commands
 
-1. **Text extraction mode**: Extract text -> LLM extracts metadata -> refine -> build filename -> rename/organize
-2. **Vision fallback**: Text extraction fails -> send PDF pages as images to vision LLM -> metadata -> filename
-3. **Image renaming**: Send image to vision LLM -> ImageMetadata -> build image filename -> rename
-4. **Evaluate mode**: Extract metadata but don't rename; log results for comparison
-
-## Key Directories
-
-```
-src/renai/                  # Main package
-  cli.py                    # CLI entry point (Typer commands)
-  exceptions.py             # RenAIError hierarchy
-  logging_config.py         # stdlib logging configuration (stderr output)
-  messages/                  # Centralized user-facing messages
-    __init__.py             # Package init
-    cli.py                  # CLI warnings, prompts, help texts (Msg.Warn, Msg.Prompt, etc.)
-    orchestrator.py         # Pipeline status, progress, summary, benchmark, eval messages
-    setup.py                # Wizard, preflight, save, provider setup messages
-    errors.py               # Exception why/how-to-fix strings, error panel labels
-  models/                   # Pydantic models & results
-    __init__.py             # ProcessingResult dataclass
-    schemas.py              # Pydantic SSoT: BaseMetadata, BookMetadata, ImageMetadata
-  config/                   # Settings, constants, providers, directories
-    settings.py             # AppSettings, ProviderSettings (pydantic-settings + TOML)
-    constants.py            # App dirs, categories, helper functions
-    providers.py            # Provider config loading, category/model helpers
-    folder_rules.py         # FolderRule model, layered rule loading, path-prefix matching
-    directories.py          # Directory initialization
-    *.toml                  # Default config files (settings, categories, eval_models, folder_rules)
-  engines/                  # Core processing engines
-    llm.py                  # LLMEngine (OpenAI-compatible async client + prompt templates)
-    ocr.py                  # OCREngine (Tesseract + OpenCV preprocessing)
-    render.py               # PageRenderer seam (mutool / pymupdf PDF page rendering)
-  processors/               # High-level orchestration
-    orchestrator.py         # Pipeline runner, progress display, engine setup
-    book.py                 # BookProcessor (unified document + image processing)
-    text_extractor.py       # TextExtractor (format detection, caching, fallback strategies)
-    visual.py               # VisualProcessor (vision-based extraction for PDFs/images)
-    model_catalog.py        # models.dev catalog helpers
-    setup.py                # Interactive init wizard runner
-    setup_steps.py          # Interactive wizard steps, prompts, and API validation
-  extractors/               # PDF text extraction backends
-    base.py                 # BaseExtractor ABC
-    pdf_extractors.py       # PyMuPDF, pdfplumber, pypdf, pypdfium2 implementations
-  filename/                 # Filename generation
-    builder.py              # build_book_filename, build_image_filename, build_vision_filename
-  cache/                    # Caching layer
-    manager.py              # Text + metadata cache (SQLite WAL primary store, SHA256-keyed)
-    middleware.py           # MetadataRequest cache middleware (typed request contract)
-  file_ops/                 # File system operations
-    operations.py           # safe_move_file, safe_copy_file, _ensure_unique_path
-    organizer.py            # FileOrganizer (move/copy routing, dry-run and undo support)
-  prompts/                  # LLM prompt templates (plain text)
-    system_base.txt         # Base system prompt
-    book_extractor.txt      # Book metadata extraction prompt
-    refinement.txt          # Refinement ("Senior Editor") prompt
-    image_analyzer.txt      # Image analysis prompt
-  utils/                    # Shared utilities
-    __init__.py             # Hashing, sanitization, secure dirs, text trimming
-    rate_limiter.py         # AsyncRateLimiter (token-bucket RPM limiter)
-    models_dev.py           # models.dev provider/model catalog fetcher
-
-tests/                      # Test suite
-  conftest.py               # Conditional dependency mocking for CI
-  test_*.py                 # Per-module tests
-
-scripts/                    # Standalone utility scripts
-docs/                       # Supplementary documentation
-```
-
-## Development Commands
+Requires Python 3.12+ and [`uv`](https://docs.astral.sh/uv/) (`uv.lock` is authoritative).
 
 ```bash
-# Install (using uv, the project's package manager)
-uv sync --all-extras
+uv sync --all-extras          # Full local environment (includes optional pdf-extra backends)
+uv sync --group dev           # Dev tools (pytest, ruff, pyright, optional PDF backends)
+uv sync --group test          # Minimal test environment (CI)
+uv sync --group lint          # Lint/typecheck environment (CI)
+```
 
-# Install test dependencies
-uv sync --group test
+Optional system binaries:
 
-# Install lint dependencies
-uv sync --group lint
+- `tesseract-ocr` for OCR fallback tests/runs.
+- `mupdf-tools` (`mutool`) so `mutool` rendering characterization tests run instead of skipping (`test_page_render_characterization.py`).
 
-# Install dev dependencies
-uv sync --group dev
+## Development Workflow
 
-# Run CLI
+```bash
 uv run renai --help
-uv run renai process "path/to/files" --mode rename
-uv run renai init          # Interactive setup wizard
-
-# Run tests
-pytest tests/ -v
-pytest tests/ -v --tb=short --cov=src/renai --cov-report=term-missing
-
-# Lint
-ruff check src/ tests/
-ruff format --check src/ tests/
-
-# Type checking
-pyright src/renai
-
-# Build package
-python -m build
+uv run renai process "path/to/files" --mode copy --dry-run
+uv run renai init             # Interactive setup wizard
+RENAI_LOG_LEVEL=DEBUG uv run renai process "path/to/files" --dry-run
 ```
 
-## Code Conventions & Common Patterns
+- **Environment overrides**: Every `AppSettings` field maps to `RENAI_<FIELD>` (see `src/renai/config/settings.default.toml`). Provider keys use `<PROVIDER>_API_KEY`.
+- **Logging**: Configured in `logging_config.py` onto `sys.stderr` (`JsonFormatter` or console; `_LiveAwareStderrHandler` buffers logs while Rich `Live` is open so terminal UI stays intact).
 
-### Formatting & Style
+## Testing Instructions
 
-- **Linter/Formatter**: Ruff (line length 100, Python 3.12 target)
-- **Indentation**: 4 spaces (`.editorconfig`)
-- **Quotes**: Double quotes (`ruff.format.quote-style = "double"`)
-- **Trailing commas**: Enabled
-- **Type checking**: Pyright (standard mode)
-
-### Ruff Rules (active)
-
-- pycodestyle (E, W), pyflakes (F), isort (I), mccabe (C90, max 12)
-- pyupgrade (UP), flake8-bugbear (B), comprehensions (C4), simplify (SIM)
-- flake8-print (T20) -- print allowed in CLI (T201 ignored)
-- flake8-return (RET), type-checking (TCH), unused-args (ARG)
-- pathlib (PTH), eradicate dead code (ERA), pylint (PL), ruff-specific (RUF)
-- Turkish characters allowed (RUF001 ignored)
-- Local imports allowed (PLC0415 ignored) -- used for lazy loading / circularity avoidance
-
-### Naming Conventions
-
-- **Classes**: PascalCase (`BookProcessor`, `LLMEngine`, `ProcessingResult`)
-- **Functions/methods**: snake_case (`get_book_metadata`, `safe_move_file`)
-- **Constants**: UPPER_SNAKE_CASE (`CACHE_DIR`, `DEFAULT_CATEGORIES`, `MAX_DISPLAY_NAME_LENGTH`)
-- **Modules/files**: snake_case (`text_extractor.py`, `rate_limiter.py`)
-- **Private**: single underscore prefix (`_extract_document_metadata`, `_cache_lock`)
-- **Enum values**: UPPER_SNAKE_CASE (`FallbackMode.OCR`, `FallbackMode.VISION`)
-
-### Async Patterns
-
-- **AsyncIO-first**: All I/O-bound operations are async
-- **Blocking calls**: Wrapped with `asyncio.to_thread()` (e.g., file hashing, text extraction, file moves)
-- **Concurrency**: `asyncio.Semaphore` for worker limiting; `AsyncRateLimiter` for API rate limiting
-- **Test mode**: `pytest-asyncio` with `asyncio_mode = "auto"` (no need for `@pytest.mark.asyncio`)
-
-### Settings & Configuration
-
-- **pydantic-settings** with TOML config sources (`settings.default.toml`, `settings.toml`)
-- **Environment variables**: `RENAI_` prefix (e.g., `RENAI_PROVIDER`, `RENAI_MODEL`, `RENAI_WORKERS`)
-- **Priority**: CLI flags > env vars > user TOML > default TOML > factory defaults
-- **Head-Tail Sampling**: `text_extraction` default is `"head-tail"`; `head_ratio` (default: 0.7, range 0.3-0.9) controls head/tail split; `"mixed"` auto-normalized to `"head-tail"`.
-- **Vision Fallback Pages**: Configurable `vision_max_pages` (default: 3, range 1-10) to limit sampled pages for PDF vision extraction.
-- **Lazy loading**: Heavy attributes (`PROVIDERS`, `EVAL_MODELS`) use PEP 562 `__getattr__`
-- **Config imports**: import settings from `renai.config` (the old `renai.settings` shim was removed)
-- **Folder Rules**: `folder_rules.toml` (user) / `folder_rules.default.toml` (package) define per-folder rules loaded by `config/folder_rules.py` (first-found-wins, lru_cache + `cache_clear()` in tests). Rules match by path prefix (subfolders inherit; deepest path wins). A rule's `categories`/`image_categories` fully replace the global list for that folder (threaded per-call through `LLMEngine`), and `doc_template`/`vision_template`/`image_template` override the built-in filename patterns via `render_filename_template` in `filename/builder.py`. Cache entries are keyed with a rule signature (`rule_cache_signature`); when a folder
-  rule's categories or templates change, stale cache rows for that folder are invalidated
-  rather than clamped (`processors/book.py`, `cache/middleware.py`).
-
-### SSoT (Single Source of Truth)
-
-- **Metadata schemas**: Pydantic models in `models/schemas.py` (`BookMetadata`, `ImageMetadata`)
-- LLM responses are validated against Pydantic schemas; invalid fields are filtered out
-- Category validation ensures LLM output matches allowed categories per language
-
-### Error Handling
-
-- Custom exception hierarchy rooted at `RenAIError` (see `exceptions.py`)
-- Subtypes: `ExtractionError`, `CacheError`, `ConfigurationError`, `FileOperationError`, `LLMError`, `OCRError`
-- Processing results use `ProcessingResult` dataclass (success/error/name/category)
-
-### Security Patterns
-
-- Path traversal prevention in file operations (resolved paths checked against root)
-- Symlink rejection in text extraction
-- `ensure_secure_dir()` for directory permissions (chmod 700 on Unix, icacls on Windows)
-- Subprocess command validation (e.g., mutool path whitelist)
-
-### Prompt System
-
-- Templates stored as `.txt` files in `prompts/`
-- JSON schema dynamically injected from Pydantic models via `model_json_schema()`
-- Category tables injected per language
-- Two-pass extraction: initial extraction + refinement ("Senior Editor" persona)
-- Head-tail text split: LLM receives `<document_head>` and `<document_tail>` XML markers separated by `"\n---\n"`
-
-### Centralized Messages
-
-- All user-facing strings in `src/renai/messages/` organized by domain (cli, orchestrator, setup, errors)
-- Dynamic messages use `str.format()` (e.g., `msg.Info.VERSION.format(__version__)`), static messages are class constants
-- Import aliases avoid name collisions (e.g., `orch_msg` for orchestrator messages)
-- Exception analysis strings (`*_WHY`, `*_HOW`) in `messages/errors.py` used by `logging_config.py` error handler
-- Logging output directed to **stderr** (not stdout) to avoid interfering with Rich Live progress display
-
-## Important Files
-
-| File                                   | Purpose                                                                                                        |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `pyproject.toml`                       | Build config, dependencies, ruff settings, pytest config, CLI entry point                                      |
-| `src/renai/cli.py`                     | Typer CLI commands (`process`, `evaluate`, `providers`, `cache`, `init`, `undo`/`undo-last`)                    |
-| `src/renai/processors/orchestrator.py` | Pipeline orchestration, progress display, engine setup                                                         |
-| `src/renai/processors/book.py`         | `BookProcessor` -- unified file processing (documents + images)                                                |
-| `src/renai/processors/setup.py`        | `setup.py` and `setup_steps.py` handle the interactive init wizard, credentials setup, and API key validation. |
-| `src/renai/engines/llm.py`             | `LLMEngine` -- LLM API calls, prompt composition, metadata extraction                                          |
-| `src/renai/models/schemas.py`          | Pydantic metadata schemas (the SSoT)                                                                           |
-| `src/renai/messages/`                  | Centralized user-facing messages (cli, orchestrator, setup, errors)                                            |
-| `src/renai/config/settings.py`         | `AppSettings`, `ProviderSettings` (pydantic-settings)                                                          |
-| `src/renai/config/constants.py`        | App directories, categories, helper functions                                                                  |
-| `src/renai/config/folder_rules.py`     | `FolderRule` model + per-folder rule loading/matching (folder_rules.toml)                                       |
-| `src/renai/filename/builder.py`        | Filename generation from metadata                                                                              |
-| `src/renai/cache/manager.py`           | Two-layer cache (text + metadata)                                                                              |
-| `src/renai/exceptions.py`              | Exception hierarchy                                                                                            |
-| `src/renai/logging_config.py`          | stdlib logging setup with JSON/console output                                                                  |
-| `tests/conftest.py`                    | Conditional dependency mocking for minimal CI environments                                                     |
-| `.github/workflows/ci.yml`             | CI: test (3.12), lint, build                                                                                   |
-
-## Runtime/Tooling Preferences
-
-- **Python**: 3.12+ (`.python-version` = 3.12)
-- **Package manager**: `uv` (lockfile: `uv.lock`)
-- **Build backend**: hatchling
-- **Linter/Formatter**: ruff
-- **Type checkers**: pyright (standard)
-- **Testing**: pytest + pytest-asyncio + pytest-cov
-- **CLI framework**: Typer
-- **Logging**: stdlib `logging` (JSON in production via `JsonFormatter`, plain console in dev)
-- **Rich**: Terminal UI (progress bars, tables, panels)
-- **Configuration format**: TOML (via pydantic-settings + tomllib)
-
-## Testing & QA
-
-### Framework
-
-- **pytest** with `asyncio_mode = "auto"` (no explicit `@pytest.mark.asyncio` needed)
-- **pytest-cov** for coverage
-- Tests run against `src/` (single pytest config in `pyproject.toml` `[tool.pytest.ini_options]`)
-
-### Test Structure
-
-- Tests live in `tests/` with `test_*.py` naming
-- `tests/conftest.py` provides conditional dependency mocking (`mock_if_missing`) so tests run in CI without all heavy dependencies (openai, pymupdf, cv2, etc.)
-- Individual test files may also pre-mock dependencies before importing renai modules
-
-### Running Tests
+`pyproject.toml` configures `pytest` with `asyncio_mode = "auto"` and `pythonpath = ["src"]` (no `@pytest.mark.asyncio` needed).
 
 ```bash
-# All tests
-pytest tests/ -v
-
-# With coverage
-pytest tests/ -v --cov=src/renai --cov-report=term-missing
-
-# Single test file
-pytest tests/test_cache_manager.py -v
-
-# CI runs (from ci.yml):
-pytest tests/ -v --tb=short --cov=src/renai --cov-report=xml --cov-report=term-missing
+uv run pytest tests/ -v
+uv run pytest tests/ -v --tb=short --cov=src/renai --cov-report=term-missing --cov-fail-under=90
+uv run pytest tests/test_cache_manager.py -v
 ```
 
-### CI Pipeline (`.github/workflows/ci.yml`)
+### Test Conventions & Gotchas
 
-- **test** job: Python 3.12 matrix, install deps, run tests with coverage, upload to Codecov
-- **lint** job: `ruff check src/ tests/` + `pyright src/renai`
-- **build** job: `python -m build`, verify package install + `renai --help`
+- **Conditional mocking (`tests/conftest.py`)**: `mock_if_missing` allows tests to run in minimal CI environments; keep heavy third-party imports mocked or guarded when adding tests.
+- **Directory isolation**: `_isolate_app_dirs` (`autouse=True`) redirects `APP_DATA_DIR`, `CACHE_DIR`, `DATA_DIR`, `CONFIG_DIR`, and `DEBUG_DIR` to `tmp_path` so tests never touch user data or `undo_journal.jsonl`.
+- **LRU cache resets**: Functions like `load_folder_rules()` and `global_categories_signature()` in `config/folder_rules.py` use `@lru_cache`; call `.cache_clear()` in tests that mutate rules or categories.
+- **Local fixtures**: Keep test helpers local to each test file instead of modifying shared test harnesses unless strictly required.
 
-### Test Conventions
+## Code Style & Architecture Guidelines
 
-- Tests may use `unittest.mock.patch` to mock file paths and configuration
-- `tmp_path` fixture for filesystem tests
-- `caplog` for log assertion tests
-- Some tests tolerate magic values and commented-out code (relaxed ruff rules for `tests/`)
-- `assert` is allowed in tests (S101 relaxed)
+Formatting, Ruff rule selection, and Pyright settings live in `pyproject.toml` and `pyrightconfig.json` (100-char Python lines, 120-char Markdown in `.rumdl.toml`, Python 3.12, Pyright `standard`). Follow these codebase-specific contracts:
 
-## Naming Conventions for Output Files
+- **Config import path**: Import settings from `renai.config` (the old `renai.settings` shim was removed).
+- **Single config population path**: `ProcessingConfig.from_app_settings` (`models/schemas.py`) is the sole translator from `app_settings` + CLI overrides into `ProcessingConfig`.
+- **No call-time globals in engines**: `setup_engines` (`processors/orchestrator.py`) injects resolved `LLMCallPolicy` and construction-time knobs into `LLMEngine`, `OCREngine`, and `PageRenderer`; engines read their own attributes rather than `app_settings`.
+- **Lazy package & config exports**: `renai/__init__.py` and `renai/config/providers.py` resolve heavy submodules and `PROVIDERS` / `CUSTOM_CONFIG` / `EVAL_MODELS` via PEP 562 `__getattr__` to avoid import cycles and import-time I/O.
+- **Internal `FallbackMode.NONE` sentinel**: Accepted in settings/env for backward compatibility and used by benchmarks to skip side effects, but remapped to `FallbackMode.OCR` in `BookProcessor` and rejected on the CLI (`--fallback-mode none`).
+- **SSoT metadata schemas**: `BookMetadata` and `ImageMetadata` (`models/schemas.py`) are the single source of truth; prompt JSON schemas derive from `model_json_schema()`, and `filename/builder.py` accepts validated models only.
+- **Folder rules & cache provenance**: `config/folder_rules.py` matches rules by deepest path prefix; cache rows store `_prod_provider`, `_prod_model`, `_is_vision_doc`, `_rule_sig`, and `_version_fp` (`PRAGMA user_version = 2`, capped at 5,000 rows per table).
+- **Centralized user strings**: Place all CLI, orchestrator, setup, config, and error analysis strings in `src/renai/messages/` (`cli.py`, `config.py`, `errors.py`, `orchestrator.py`, `setup.py`) rather than hardcoding terminal text.
+- **Custom exceptions**: Raise subclasses of `RenAIError` (`exceptions.py`); keep `typer.Exit` strictly inside `cli.py` so the processing pipeline remains usable as a library.
+- **Async I/O discipline**: Wrap blocking filesystem, hashing, PDF extraction, and subprocess calls with `asyncio.to_thread()` or `asyncio.create_subprocess_exec()`; use `spawn` multiprocessing for OCR preprocessing.
 
-The tool produces filenames following these patterns:
+## Security Considerations
 
-- **Documents (text mode)**: `Title -- Subtitle -- 'Edition' -- Author -- (Year).ext`
-- **Documents (vision mode)**: `Title -- Author -- (Year) -- (Language).ext`
-- **Images (vision mode)**: `Description -- [Date] -- (Language).ext`
+- **Root-boundary checks**: Always route moves/copies through `safe_move_file` / `safe_copy_file` (`file_ops/operations.py`), which enforce `ensure_within_root` before dry-run or physical I/O.
+- **Symlink & size guards**: `TextExtractor` skips symlinks and caps Office files at 50 MiB; `VisualProcessor` caps vision images at 50 MiB.
+- **Secrets & atomic writes**: `ProviderSettings.__repr_args__` redacts `*_api_key` fields; `setup.py` writes `secrets.toml` via `tempfile.mkstemp` with `0o600` permissions; `ensure_secure_dir()` secures app directories.
+- **Prompt injection defense**: `LLMEngine._neutralise_closing_tags` defuses embedded `</document_content>` and `</initial_metadata>` sequences before prompt wrapping.
+- **External executables**: `OCREngine._validate_mutool` resolves and validates the `mutool` executable before spawning `PageRenderer` subprocesses.
+
+## Build and CI
+
+CI workflow (`.github/workflows/ci.yml`) runs on `push` (`main`, `develop`) and `pull_request` (`main`):
+
+- **test**: `uv sync --frozen --group test` -> `uv run pytest tests/ -v --tb=short --cov=src/renai --cov-report=xml --cov-report=term-missing --cov-fail-under=90` (with `mupdf-tools` installed).
+- **lint**: `uv sync --frozen --group lint` -> `uv run ruff check src/ tests/` + `uv run ruff format --check src/ tests/` + `uv run pyright src/renai`.
+- **build**: `uv build` (verified clean `sdist` allowlist in `pyproject.toml`, wheel install + `renai --help`, bundled `prompts/*.txt` and `config/*.default.toml`).
+- **Markdown**: `rumdl check .` (rules in `.rumdl.toml`).
+
+## Pull Request & Commit Guidelines
+
+- Use Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`) stating **what** changed and **why**.
+- Run before committing or opening a PR:
+
+  ```bash
+  uv run ruff check src/ tests/ && uv run ruff format --check src/ tests/ && uv run pyright src/renai && uv run pytest tests/ -v --cov=src/renai --cov-fail-under=90 && rumdl check .
+  ```
+
+- When changing CLI flags, settings, or user-visible behavior, update `README.md`, relevant [`docs/`](docs/index.md) pages, and `CHANGELOG.md`.
 
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
