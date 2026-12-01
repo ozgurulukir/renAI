@@ -50,9 +50,24 @@ except ImportError:
     cv2 = None  # type: ignore[assignment]
     OPENCV_AVAILABLE = False
 
-# Configure Tesseract
-if TESSERACT_PATH.exists():
-    pytesseract.pytesseract.tesseract_cmd = str(TESSERACT_PATH)  # type: ignore[assignment]
+
+def _apply_tesseract_cmd(path: Path) -> bool:
+    """Point pytesseract at a TESSERACT_PATH override if it is usable.
+
+    ``exists()`` alone accepted directories and other non-executables, which
+    broke OCR confusingly at first call; a ``is_file()`` check warns at startup
+    instead, and an unusable env path keeps pytesseract's PATH default so a
+    working system Tesseract is not masked by a broken override.
+    """
+    if path.is_file():
+        pytesseract.pytesseract.tesseract_cmd = str(path)  # type: ignore[assignment]
+        return True
+    if path.exists():
+        logger.warning(f"TESSERACT_PATH points at a non-file ({path}); using PATH default")
+    return False
+
+
+_apply_tesseract_cmd(TESSERACT_PATH)
 
 # Preprocessing tuning constants. These are heuristics tuned for the default
 # 150/300 DPI render tiers (see ocr_dpi / ocr_enhanced_dpi settings); they are
@@ -607,7 +622,10 @@ class OCREngine:
             return "\n\n".join(extracted_text).strip()
 
         except (OSError, RuntimeError, ValueError, OCRError) as e:
+            # Same pairing as BookProcessor's catch-all: a one-line reason for
+            # the log stream, full traceback only at DEBUG level.
             logger.error(f"OCR Pipeline failed for {file_path.name}: {e}")
+            logger.debug("OCR failure details for %s", file_path.name, exc_info=True)
             return ""
         finally:
             if doc:

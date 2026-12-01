@@ -74,9 +74,9 @@ def test_process_cmd_success(tmp_path):
         )
 
         assert mock_header.call_count == 1
-        mock_warnings.assert_called_once_with(
-            "rename", True, "openai", "gpt-4", FallbackMode.OCR, True, dry_run=False
-        )
+        # display_warnings takes only the pipeline-behavior flags; provider/model
+        # are not part of its interface (vision warnings resolve the vision model).
+        mock_warnings.assert_called_once_with("rename", True, FallbackMode.OCR, True, dry_run=False)
         assert mock_run_pipeline.call_count == 1
 
         # Verify passed arguments

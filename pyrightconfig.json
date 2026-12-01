@@ -11,7 +11,6 @@
   "executionEnvironments": [
     {
       "root": "src",
-      "pythonVersion": "3.12",
       "extraPaths": [
         "src"
       ]
@@ -20,6 +19,5 @@
   "typeCheckingMode": "standard",
   "reportMissingImports": true,
   "reportMissingTypeStubs": false,
-  "pythonVersion": "3.12",
-  "pythonPlatform": "Windows"
+  "pythonVersion": "3.12"
 }
