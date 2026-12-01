@@ -226,3 +226,14 @@ def test_from_app_settings_overrides_win(monkeypatch):
     assert config.recursive is False
     assert config.fallback_mode == FallbackMode.OCR
     assert config.extractor == "pypdf"
+
+
+def test_is_vision_required_predicate():
+    """is_vision_required is the shared vision-needed predicate (CLI guards + orchestrator)."""
+    assert ProcessingConfig().is_vision_required is False
+    assert ProcessingConfig(fallback_mode=FallbackMode.VISION).is_vision_required is True
+    assert ProcessingConfig(rename_images=True).is_vision_required is True
+    assert (
+        ProcessingConfig(fallback_mode=FallbackMode.VISION, rename_images=True).is_vision_required
+        is True
+    )

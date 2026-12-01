@@ -25,6 +25,7 @@ pre_mock("typer")
 pre_mock("pymupdf")
 pre_mock("fitz")
 
+import json  # noqa: E402
 import logging  # noqa: E402
 from pathlib import Path  # noqa: E402
 from unittest.mock import patch  # noqa: E402
@@ -929,3 +930,40 @@ def test_cache_pruning_reaches_steady_state(tmp_path, monkeypatch):
     )
     meta, _ = read_metadata_cache(_meta_key(file_hash="doc-9"), BookMetadata, cache_dir=tmp_path)
     assert meta is not None and meta.title == "Title 9"
+
+
+def test_read_metadata_cache_corrupt_provenance_markers_warn_and_degrade(tmp_path, caplog):
+    """Wrong-typed provenance markers warn and degrade to legacy fallbacks.
+
+    The writers only ever store bool/str markers, so a wrong type means
+    external tampering or corruption; the reader must not trust the value.
+    """
+    key = _meta_key(file_hash="provc", provider="p", model="m")
+    write_metadata_cache(key, _book("ProvCorrupt"), cache_dir=tmp_path)
+
+    cache_key = _encode_metadata_key(key)
+    with _get_db_connection(tmp_path) as conn, conn:
+        row = conn.execute(
+            "SELECT metadata_json FROM metadata_cache WHERE cache_key = ?", (cache_key,)
+        ).fetchone()
+        data = json.loads(row[0])
+        data["_is_vision_doc"] = "yes"  # bool expected
+        data["_rule_sig"] = 42  # str expected
+        data["_version_fp"] = [1]  # str expected
+        conn.execute(
+            "UPDATE metadata_cache SET metadata_json = ? WHERE cache_key = ?",
+            (json.dumps(data), cache_key),
+        )
+
+    with caplog.at_level(logging.WARNING):
+        result, source = read_metadata_cache(key, BookMetadata, cache_dir=tmp_path)
+
+    assert result is not None
+    assert source is not None
+    assert source.is_vision_doc is None
+    assert source.rule_signature is None
+    assert source.version_fingerprint is None
+    assert all(
+        any(marker in r.message for r in caplog.records)
+        for marker in ("_is_vision_doc", "_rule_sig", "_version_fp")
+    )

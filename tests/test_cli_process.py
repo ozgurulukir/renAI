@@ -1,3 +1,4 @@
+import logging
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -287,6 +288,31 @@ def test_check_vision_model_guard_non_vision_model_aborts():
             )
         assert exc_info.value.exit_code == 1
         assert mock_print.call_count == 1
+
+
+def test_vision_support_lookup_failure_degrades_and_warns_once(caplog):
+    """A catalog lookup failure degrades to None and warns once per process.
+
+    The "once per run" state lives at module scope, so the test resets it
+    around itself to stay order-independent.
+    """
+    from renai import cli
+
+    cli._vision_lookup_state["warned"] = False
+    try:
+        with patch(
+            "renai.utils.models_dev.is_vision_supported", side_effect=RuntimeError("offline")
+        ):
+            with caplog.at_level(logging.WARNING):
+                assert cli._vision_support_for("m-1") is None
+            assert "Vision capability catalog lookup failed" in caplog.text
+
+            caplog.clear()
+            with caplog.at_level(logging.WARNING):
+                assert cli._vision_support_for("m-2") is None
+            assert "Vision capability catalog lookup failed" not in caplog.text
+    finally:
+        cli._vision_lookup_state["warned"] = False
 
 
 def test_process_cmd_invalid_settings_reports_and_exits():
