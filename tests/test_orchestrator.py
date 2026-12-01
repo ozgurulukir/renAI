@@ -4,11 +4,32 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from rich.console import Console
 from rich.table import Table
 
 from renai.models import ProcessingResult
 from renai.models.schemas import ProcessingConfig
 from renai.processors.orchestrator import _run_benchmark_mode, run_evaluation_pipeline
+
+
+class _FakeClock:
+    """Deterministic time.perf_counter stand-in for timing-sensitive tests.
+
+    Returns scripted per-call values first, then falls back to a monotonic
+    +1s tick forever. Unlike exact ``side_effect`` lists, an unexpected extra
+    call can never exhaust the script (StopIteration inside the code under
+    test); timing assertions, when present, read the scripted prefix only.
+    """
+
+    def __init__(self, script: list[float] | None = None) -> None:
+        self._script = list(script or [])
+        self._tick = 0.0
+
+    def __call__(self) -> float:
+        if self._script:
+            return self._script.pop(0)
+        self._tick += 1.0
+        return self._tick
 
 
 @pytest.mark.asyncio
@@ -51,6 +72,98 @@ async def test_run_pipeline_headless_with_plain_processing_config(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_process_loop_isolates_task_exception(tmp_path):
+    """One worker task crashing must not abort the batch: the loop synthesizes a
+    failed ProcessingResult for the crashing file and the sibling still processes.
+
+    The synthesized failure mirrors BookProcessor.process_file's own catch-all
+    shape (success=False, name/original_name set, error=str(exc)) so it renders
+    in the same summary failure table.
+    """
+    import renai.processors.orchestrator as orch
+
+    broken = tmp_path / "broken.pdf"
+    broken.write_text("content")
+    healthy = tmp_path / "healthy.pdf"
+    healthy.write_text("content")
+
+    processor = MagicMock()
+    processor.setup_move_folders = AsyncMock()
+    # Patch seam is the injected processor instance (the worker wrapper is a
+    # closure inside _execute_processing_loop and cannot be patched). Call
+    # order is deterministic: workers=1 and tasks are created in list order.
+    processor.process_file = AsyncMock(
+        side_effect=[
+            RuntimeError("boom: simulated task crash"),
+            ProcessingResult(success=True, name="healthy.pdf", original_name="healthy.pdf"),
+        ]
+    )
+
+    config = ProcessingConfig(mode="rename", workers=1)
+
+    with (
+        patch.object(
+            orch, "setup_engines", AsyncMock(return_value=(MagicMock(), MagicMock(), processor))
+        ),
+        patch.object(orch, "collect_files", return_value=[broken, healthy]),
+        # A real Console (not a MagicMock) keeps Rich's Progress timing math
+        # working across multiple advance() calls.
+        patch.object(orch, "console", Console(width=200)),
+        patch.object(orch, "_flush_eval_log", new_callable=AsyncMock),
+    ):
+        results = await orch.run_pipeline(tmp_path, provider="openai", config=config)
+
+    assert len(results) == 2
+    by_name = {r.name: r for r in results}
+    failed = by_name["broken.pdf"]
+    assert failed.success is False
+    assert failed.error is not None and "boom" in failed.error
+    assert failed.original_name == "broken.pdf"
+    assert by_name["healthy.pdf"].success is True
+
+
+@pytest.mark.asyncio
+async def test_process_loop_logs_task_exception(tmp_path, caplog):
+    """A swallowed task crash is still logged at ERROR by the orchestrator
+    logger, matching the loop's other error paths (e.g. _flush_eval_log)."""
+    import renai.processors.orchestrator as orch
+
+    broken = tmp_path / "broken.pdf"
+    broken.write_text("content")
+    healthy = tmp_path / "healthy.pdf"
+    healthy.write_text("content")
+
+    processor = MagicMock()
+    processor.setup_move_folders = AsyncMock()
+    processor.process_file = AsyncMock(
+        side_effect=[
+            RuntimeError("boom: simulated task crash"),
+            ProcessingResult(success=True, name="healthy.pdf", original_name="healthy.pdf"),
+        ]
+    )
+
+    config = ProcessingConfig(mode="rename", workers=1)
+
+    with (
+        patch.object(
+            orch, "setup_engines", AsyncMock(return_value=(MagicMock(), MagicMock(), processor))
+        ),
+        patch.object(orch, "collect_files", return_value=[broken, healthy]),
+        patch.object(orch, "console", Console(width=200)),
+        patch.object(orch, "_flush_eval_log", new_callable=AsyncMock),
+    ):
+        with caplog.at_level(logging.ERROR, logger="renai.processors.orchestrator"):
+            results = await orch.run_pipeline(tmp_path, provider="openai", config=config)
+
+    # The unexpected exception must surface in the log stream together with
+    # the file it crashed on (caplog is independent of the Live-display
+    # stderr buffering, so it captures records logged while Live is open).
+    assert "broken.pdf" in caplog.text
+    assert "boom: simulated task crash" in caplog.text
+    assert len(results) == 2
+
+
+@pytest.mark.asyncio
 async def test_run_benchmark():
     """Benchmark mode must time extraction-only passes, not process_file cache hits."""
     processor = MagicMock()
@@ -66,8 +179,8 @@ async def test_run_benchmark():
 
     with (
         patch("renai.processors.orchestrator.console.print") as mock_print,
-        patch("time.perf_counter", side_effect=[0, 1, 0, 2, 0, 3, 0, 4]),
-    ):  # Need enough returns for 4 extractors
+        patch("time.perf_counter", _FakeClock(script=[0, 1, 0, 2, 0, 3, 0, 4])),
+    ):
         await _run_benchmark_mode(processor, file_paths, mock_status_display, mock_live)
 
         # 4 extractors * 2 files = 8 extraction-only calls — no metadata path
@@ -102,7 +215,7 @@ async def test_run_benchmark_limits_files_to_sample_count():
     with (
         patch("renai.processors.orchestrator.console.print"),
         patch("renai.processors.orchestrator.app_settings") as mock_settings,
-        patch("time.perf_counter", side_effect=[0, 1] * 4),
+        patch("time.perf_counter", _FakeClock(script=[0, 1] * 4)),
     ):
         mock_settings.benchmark_sample_count = 2
         await _run_benchmark_mode(processor, file_paths, mock_status_display, mock_live)
