@@ -312,6 +312,39 @@ async def test_call_llm_rate_limit_backoff(llm_engine):
         assert llm_engine.client.chat.completions.create.await_count == 2
 
 
+@pytest.mark.asyncio
+async def test_text_path_retry_warnings_carry_context_name(llm_engine, caplog):
+    """Text-path retry warnings name the file via context_name, so concurrent
+    workers stay attributable in the log stream (the vision path already
+    labeled its calls with the image file name)."""
+    import logging as _logging
+
+    import httpx
+    from openai import RateLimitError
+
+    mock_request = httpx.Request("POST", "https://api.openai.com")
+    mock_response = httpx.Response(429, request=mock_request)
+    rate_limit_err = RateLimitError("Rate limit exceeded", response=mock_response, body=None)
+
+    ok = MagicMock()
+    ok.choices[
+        0
+    ].message.content = (
+        '{"title": "Test Book", "category": "Fiction", "language": "en", "author": "Test Author"}'
+    )
+
+    llm_engine.client.chat.completions.create = AsyncMock(side_effect=[rate_limit_err, ok])
+
+    with (
+        patch("asyncio.sleep", new_callable=AsyncMock),
+        caplog.at_level(_logging.WARNING, logger="renai.engines.llm"),
+    ):
+        result = await llm_engine.get_book_metadata("text", context_name="my_file.pdf")
+
+    assert result is not None
+    assert "my_file.pdf" in caplog.text
+
+
 class TestRefinementCostGate:
     @staticmethod
     def _mock_book_response(title="Test Book", author="Test Author"):

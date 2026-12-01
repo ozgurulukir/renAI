@@ -297,12 +297,18 @@ class LLMEngine:
         )
 
     async def get_book_metadata(
-        self, text: str, allowed_categories: dict[str, list] | None = None
+        self,
+        text: str,
+        allowed_categories: dict[str, list] | None = None,
+        context_name: str = "document",
     ) -> BookMetadata | None:
         """Generate book metadata from text using SSoT models and modular prompts.
 
         ``allowed_categories`` (per-folder rule) replaces the engine-wide list
-        in both the prompt and category validation.
+        in both the prompt and category validation. ``context_name`` (usually
+        the file name) labels retry warnings and exhausted-retry errors so
+        concurrent workers stay attributable in the log stream — the vision
+        path already did this with the image file name.
         """
         if not self.client.api_key:
             logger.error(f"API Key for {self.provider} not found.")
@@ -313,19 +319,20 @@ class LLMEngine:
             "book_extractor", BookMetadata, categories=allowed_categories
         )
 
-        # 1. Initial Extraction
+        # 1. Initial extraction
         initial_model = await self._call_llm(
             prompt=prompt,
             system_role=system_role,
             model_class=BookMetadata,
             allowed_categories=allowed_categories,
+            context_name=context_name,
         )
 
         if not initial_model:
             return None
 
-        # 2. Refinement Pass — gated by the refine_metadata cost setting (P0-1)
-        return await self._maybe_refine(initial_model, allowed_categories)
+        # 2. Refinement pass — gated by the refine_metadata cost setting (P0-1)
+        return await self._maybe_refine(initial_model, allowed_categories, context_name)
 
     @staticmethod
     def _build_document_prompt(text: str) -> str:
@@ -353,7 +360,10 @@ class LLMEngine:
         )
 
     async def _maybe_refine(
-        self, initial_model: BookMetadata, allowed_categories: dict[str, list] | None = None
+        self,
+        initial_model: BookMetadata,
+        allowed_categories: dict[str, list] | None = None,
+        context_name: str = "document",
     ) -> BookMetadata:
         """Gate the refinement pass by the refine_metadata cost setting.
 
@@ -363,11 +373,14 @@ class LLMEngine:
         """
         mode = self.call_policy.refine_mode
         if mode == "always" or (mode == "auto" and not self._is_metadata_complete(initial_model)):
-            return await self._refine_metadata(initial_model, allowed_categories)
+            return await self._refine_metadata(initial_model, allowed_categories, context_name)
         return initial_model
 
     async def _refine_metadata(
-        self, initial_model: BookMetadata, allowed_categories: dict[str, list] | None = None
+        self,
+        initial_model: BookMetadata,
+        allowed_categories: dict[str, list] | None = None,
+        context_name: str = "document",
     ) -> BookMetadata:
         """Refine extracted metadata using the editor persona and SSoT schema."""
         logger.debug("Refining metadata using SSoT-based validation pass...")
@@ -387,6 +400,7 @@ class LLMEngine:
                 system_role=system_role,
                 model_class=BookMetadata,
                 allowed_categories=allowed_categories,
+                context_name=context_name,
             )
             if not refined_model:
                 return initial_model
@@ -551,6 +565,7 @@ class LLMEngine:
         system_role: str,
         model_class: type[T],
         allowed_categories: dict[str, list] | None = None,
+        context_name: str = "document",
     ) -> T | None:
         """Helper for text calls with type-safe model validation."""
         messages: list[ChatCompletionMessageParam] = [
@@ -558,7 +573,7 @@ class LLMEngine:
             {"role": "user", "content": prompt},
         ]
         return await self._generate_json_completion(
-            messages, model_class, allowed_categories=allowed_categories
+            messages, model_class, allowed_categories=allowed_categories, context_name=context_name
         )
 
     def _prepare_completion_headers(self) -> dict[str, str] | None:
