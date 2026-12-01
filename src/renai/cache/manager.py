@@ -93,7 +93,12 @@ _PRUNABLE_TABLES = frozenset({"text_cache", "metadata_cache"})
 
 
 def _prune_table(conn: sqlite3.Connection, table: str, max_rows: int) -> int:
-    """Delete oldest rows from ``table`` beyond ``max_rows``."""
+    """Delete oldest rows from ``table`` beyond ``max_rows``.
+
+    ``table`` is interpolated, so the ``_PRUNABLE_TABLES`` membership check
+    above is the SQL-injection guard: only allowlisted table names can reach
+    this f-string.
+    """
     if max_rows <= 0 or table not in _PRUNABLE_TABLES:
         return 0
     cursor = conn.execute(
@@ -518,6 +523,31 @@ def _validate_cached_metadata[V: BaseModel](
         return None
 
 
+def _pop_typed[T](
+    cache_data: dict[str, Any] | None,
+    key: str,
+    expected_type: type[T],
+    context: str,
+) -> T | None:
+    """Pop a provenance key from cache data, warning and degrading on type mismatch.
+
+    Provenance markers are written by renAI itself, so a value of the wrong
+    type means external tampering or corruption. Warn so the degradation is
+    explainable, then return None so the caller applies its legacy fallback
+    instead of trusting the bad value.
+    """
+    raw = cache_data.pop(key, None) if cache_data else None
+    if raw is None:
+        return None
+    if not isinstance(raw, expected_type):
+        logger.warning(
+            f"Corrupt {key} in {context}: expected "
+            f"{expected_type.__name__}, got {type(raw).__name__}; treating as legacy"
+        )
+        return None
+    return raw
+
+
 class CacheSource(NamedTuple):
     """Extraction provenance persisted alongside a cached metadata record.
 
@@ -591,30 +621,16 @@ def read_metadata_cache[V: BaseModel](
         else:
             cache_data, produced = None, None
 
-        raw_vision = cache_data.pop("_is_vision_doc", None) if cache_data else None
-        if raw_vision is not None and not isinstance(raw_vision, bool):
-            # Present but corrupt (external tampering; the writer only stores
-            # bools). Warn so the silent template switch is explainable, then
-            # let the caller apply its legacy fallback instead of trusting it.
-            logger.warning(
-                f"Corrupt vision marker in metadata cache row {cache_key}: expected "
-                f"a bool, got {type(raw_vision).__name__}; treating as legacy"
-            )
-        is_vision_doc = raw_vision if isinstance(raw_vision, bool) else None
-        rule_signature = cache_data.pop("_rule_sig", None) if cache_data else None
-        if rule_signature is not None and not isinstance(rule_signature, str):
-            logger.warning(
-                f"Corrupt rule signature in metadata cache row {cache_key}: expected "
-                f"a string, got {type(rule_signature).__name__}; treating as legacy"
-            )
-            rule_signature = None
-        version_fingerprint = cache_data.pop("_version_fp", None) if cache_data else None
-        if version_fingerprint is not None and not isinstance(version_fingerprint, str):
-            logger.warning(
-                f"Corrupt version fingerprint in metadata cache row {cache_key}: expected "
-                f"a string, got {type(version_fingerprint).__name__}; treating as legacy"
-            )
-            version_fingerprint = None
+        is_vision_doc = _pop_typed(
+            cache_data,
+            "_is_vision_doc",
+            bool,
+            f"metadata cache row {cache_key}",
+        )
+        rule_signature = _pop_typed(cache_data, "_rule_sig", str, f"metadata cache row {cache_key}")
+        version_fingerprint = _pop_typed(
+            cache_data, "_version_fp", str, f"metadata cache row {cache_key}"
+        )
 
         source = CacheSource(
             is_vision_doc=is_vision_doc,

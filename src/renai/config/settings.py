@@ -352,7 +352,8 @@ def _recover_provider_registry() -> dict[str, ProviderConfig]:
         try:
             with path.open("rb") as f:
                 data = tomllib.load(f)
-        except Exception:
+        except Exception as exc:
+            logger.warning("Could not parse %s during settings recovery: %s", path, exc)
             continue
         for name, table in (data.get("providers") or {}).items():
             if not isinstance(table, dict):

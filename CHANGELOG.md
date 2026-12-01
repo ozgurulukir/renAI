@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- The `undo-last` command is now hidden from `--help` (it remains a working backward-compatibility alias for `undo`, which keeps its description).
+
+### Fixed
+
+- Log a warning when a settings file cannot be parsed during provider-registry recovery, instead of silently skipping it.
+- Warn (once per run) when the vision-capability catalog lookup fails, so degraded vision guidance is visible instead of silent DEBUG-only.
+- Consolidate the duplicated 50 MiB file-size caps into `config.constants` (`MAX_VISION_IMAGE_BYTES`, `MAX_OFFICE_BYTES`) so docs and behavior cannot diverge.
+- Deduplicate the corrupt-provenance validation in the metadata cache into a shared `_pop_typed` helper with consistent warnings.
+
 ## [2.5.0] - 2026-11-28
 
 ### Added

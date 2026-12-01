@@ -342,7 +342,7 @@ def load_eval_models(provider: str) -> list:
 _LAZY_NAMES = {"PROVIDERS", "CUSTOM_CONFIG", "EVAL_MODELS"}
 
 
-def __getattr__(name: str):  # type: ignore[no-untyped-def]
+def __getattr__(name: str) -> Any:
     """Lazily resolve heavy module attributes on first access (PEP 562)."""
     if name == "PROVIDERS":
         return load_providers_config()
@@ -357,7 +357,7 @@ def __getattr__(name: str):  # type: ignore[no-untyped-def]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def __dir__() -> list[str]:  # type: ignore[no-untyped-def]
+def __dir__() -> list[str]:
     """Include lazy attributes in dir() output for IDE discoverability."""
     module_attrs = list(globals().keys())
     return sorted(set(module_attrs) | _LAZY_NAMES)

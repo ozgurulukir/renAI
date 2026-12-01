@@ -39,6 +39,35 @@ configure_logging()
 logger = logging.getLogger(__name__)
 console = Console()
 
+_vision_lookup_state = {"warned": False}
+
+
+def _vision_support_for(model: str) -> bool | None:
+    """Query the vision-capability catalog, degrading to "unknown" on failure.
+
+    A catalog lookup failure must never crash the run or the setup wizard:
+    the model is treated as unknown so callers skip (rather than fabricate) a
+    vision warning. The first failure per run is logged at WARNING so users
+    learn why vision guidance is silently inactive; later failures stay at
+    DEBUG to avoid log spam.
+    """
+    from renai.utils.models_dev import is_vision_supported
+
+    try:
+        return is_vision_supported(model)
+    except Exception:
+        if _vision_lookup_state["warned"]:
+            logger.debug("Vision capability lookup failed for %s", model, exc_info=True)
+        else:
+            logger.warning(
+                "Vision capability catalog lookup failed for %s; treating model as unknown.",
+                model,
+                exc_info=True,
+            )
+            _vision_lookup_state["warned"] = True
+        return None
+
+
 # Create Typer app
 app = typer.Typer(
     name="renai",
@@ -147,15 +176,7 @@ def display_warnings(
     effective_model = model or (get_effective_model(provider) if provider else None)
     is_vision_needed = fallback_mode == FallbackMode.VISION or rename_images
     if is_vision_needed and effective_model:
-        from renai.utils.models_dev import is_vision_supported
-
-        try:
-            vision_ok = is_vision_supported(effective_model)
-        except Exception:
-            # A catalog lookup failure must not crash the run; treat the
-            # model as unknown so no vision warning is shown.
-            logger.debug(f"Vision capability lookup failed for {effective_model}", exc_info=True)
-            vision_ok = None
+        vision_ok = _vision_support_for(effective_model)
         if vision_ok is False:
             table.add_row(
                 msg.Warn.BADGE_VISION,
@@ -258,7 +279,6 @@ def check_vision_model_guard(
         return
 
     from renai.config import get_effective_vision_model, get_effective_vision_provider
-    from renai.utils.models_dev import is_vision_supported
 
     eff_v_provider = vision_provider or get_effective_vision_provider()
     eff_v_model = vision_model or get_effective_vision_model(eff_v_provider)
@@ -267,13 +287,7 @@ def check_vision_model_guard(
         _display_vision_missing_error(msg.Error.VISION_REASON_NOT_CONFIGURED)
         raise typer.Exit(code=1)
 
-    try:
-        vis_ok = is_vision_supported(eff_v_model)
-    except Exception:
-        # A catalog lookup failure must not end the run with a traceback;
-        # treat the model as unknown and let processing continue.
-        logger.debug(f"Vision capability lookup failed for {eff_v_model}", exc_info=True)
-        vis_ok = None
+    vis_ok = _vision_support_for(eff_v_model)
     if vis_ok is False:
         _display_vision_missing_error(
             msg.Error.VISION_REASON_NOT_SUPPORTED.format(escape(eff_v_model))
@@ -695,10 +709,10 @@ def init_cmd() -> None:
     run_init_wizard()
 
 
-# Preserve 'undo' as a convenient short alias alongside 'undo-last' for
-# user convenience and backward compatibility
+# Preserve 'undo-last' as a backward-compatibility alias for 'undo'; it is
+# hidden from --help so the two commands don't show identical descriptions.
 @app.command("undo")
-@app.command("undo-last")
+@app.command("undo-last", hidden=True)
 def undo_cmd() -> None:
     """Undo operations from the most recent renaming or organizing run."""
     from renai.file_ops.operations import undo_last_operation

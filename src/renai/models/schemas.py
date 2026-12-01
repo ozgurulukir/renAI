@@ -147,6 +147,15 @@ class ProcessingConfig(BaseModel):
         fields.update(overrides)
         return cls(**fields)
 
+    @property
+    def is_vision_required(self) -> bool:
+        """Whether the run may need vision processing (SSoT for the CLI/pipeline rule).
+
+        Single source of truth for the "vision is needed" predicate previously
+        duplicated across the CLI guards and the orchestrator.
+        """
+        return self.fallback_mode == FallbackMode.VISION or self.rename_images
+
 
 _LANGUAGE_ALIASES: dict[str, str] = {
     "turkish": "tr",
