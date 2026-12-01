@@ -341,6 +341,12 @@ def test_validate_api_key_auth_error():
     mock_response.headers = {}
     mock_request = Mock()
     mock_request.url = "https://api.openai.com/v1/models"
+    # openai >= 3.59 redacts sensitive headers by iterating request.headers and
+    # walks response.history/next_request, so the mocks must carry real values.
+    mock_request.headers = {}
+    mock_response.request = mock_request
+    mock_response.history = []
+    mock_response.next_request = None
     auth_err = AuthenticationError("Invalid API Key", response=mock_response, body=None)
 
     with patch("openai.resources.models.AsyncModels.list", side_effect=auth_err):
