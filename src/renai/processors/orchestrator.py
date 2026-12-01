@@ -572,9 +572,7 @@ def _print_final_summary(results: list[ProcessingResult], is_dry_run: bool = Fal
                 or (r.file_path.name if r.file_path else None)
                 or orch_msg.Summary.VALUE_UNKNOWN
             )
-            error_text = _shorten_error_message(
-                str(r.error or orch_msg.Summary.STATUS_FAILED_WORD)
-            )
+            error_text = _shorten_error_message(str(r.error or orch_msg.Summary.STATUS_FAILED_WORD))
             failures_table.add_row(Text(str(file_name)), Text(error_text, style="red"))
 
         console.print()
