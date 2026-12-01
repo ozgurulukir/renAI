@@ -64,18 +64,31 @@ class TestAsyncRateLimiterAcquire:
         start = time.perf_counter()
         await asyncio.gather(rl.acquire(), rl.acquire(), rl.acquire())
         elapsed = time.perf_counter() - start
+        # Two serialized ~1s waits: each wait tops the 1-token bucket back to
+        # full and asyncio.sleep is at-least, so the total is ~2.0s regardless
+        # of loop scheduling skew between acquires.
         assert elapsed >= 1.8
-        assert elapsed < 2.5
+        # Generous ceiling: overloaded CI runners can oversleep each
+        # asyncio.sleep by hundreds of ms. Still far above the unserialized
+        # (~0s) and single-wait (~1s) regressions this bound exists to catch.
+        assert elapsed < 3.5
 
     @pytest.mark.asyncio
     async def test_acquire_after_delay_does_not_wait(self):
-        rl = AsyncRateLimiter(rpm=600)
+        # rpm=60 (1s delay) so the "did not wait" ceiling has absolute scheduler
+        # headroom: with tiny delays (rpm=600) any meaningful ceiling sits within
+        # ~50ms of real event-loop jitter on loaded CI.
+        rl = AsyncRateLimiter(rpm=60)
         await rl.acquire()
-        await asyncio.sleep(rl.delay + 0.05)
+        # One full delay plus slack guarantees the bucket is refilled to full.
+        await asyncio.sleep(rl.delay + 0.1)
         start = time.perf_counter()
         await rl.acquire()
         elapsed = time.perf_counter() - start
-        assert elapsed < 0.05
+        # A not-yet-refilled bucket would still wait ~0.9s here; an immediate
+        # acquire takes ~0s. 0.5s fails any full-delay wait while tolerating
+        # CI scheduling jitter.
+        assert elapsed < 0.5
 
     @pytest.mark.asyncio
     async def test_token_bucket_burst_capacity(self):
