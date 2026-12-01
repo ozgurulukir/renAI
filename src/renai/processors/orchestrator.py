@@ -24,7 +24,6 @@ from rich.text import Text
 
 from renai.config import (
     PROVIDERS,
-    app_settings,
     get_api_key,
     get_effective_model,
     get_image_extensions,
@@ -328,11 +327,25 @@ async def log_evaluation_result(
     async with _eval_log_lock:
         _eval_log_buffer.append(entry)
         if len(_eval_log_buffer) >= _EVAL_LOG_BATCH_SIZE:
-            await _flush_eval_log()
+            await _flush_eval_log_locked()
 
 
 async def _flush_eval_log() -> None:
-    """Write buffered evaluation entries to disk in a single I/O operation."""
+    """Write buffered evaluation entries to disk in a single I/O operation.
+
+    Acquires the eval-log lock: concurrent library callers (or a flush racing
+    a still-alive sibling task) must never double-write or strand entries.
+    """
+    async with _eval_log_lock:
+        await _flush_eval_log_locked()
+
+
+async def _flush_eval_log_locked() -> None:
+    """Flush the buffer assuming the caller holds ``_eval_log_lock``.
+
+    ``asyncio.Lock`` is not reentrant, so the batched logging path calls this
+    variant inside its own locked section instead of the public wrapper.
+    """
     if not _eval_log_buffer:
         return
     entries = _eval_log_buffer.copy()
@@ -397,6 +410,7 @@ async def _execute_processing_loop(
                 live,
                 progress=progress,
                 main_task=main_task,
+                sample_count=config.benchmark_sample_count,
             )
             return []
 
@@ -573,12 +587,12 @@ async def run_pipeline(
 ) -> list[ProcessingResult]:
     """Core processing pipeline orchestration.
 
-    Headless-friendly: ``config`` may be a plain ``ProcessingConfig`` — there is
-    no app_settings dependency for engine knobs here (process-wide concerns —
-    provider registry, API keys, benchmark sample count — remain). Settings-
-    derived values (including ``max_filename_length``) are populated
-    exclusively by ``ProcessingConfig.from_app_settings``; callers wanting
-    settings defaults build their config through that classmethod.
+    Headless-friendly: ``config`` may be a plain ``ProcessingConfig`` — the
+    pipeline reads no settings singleton at call time; every knob (engine
+    construction, benchmark sampling) arrives through ``config``, whose
+    settings-derived values are populated exclusively by
+    ``ProcessingConfig.from_app_settings``. Callers wanting settings defaults
+    build their config through that classmethod.
     """
     if config is None:
         config = ProcessingConfig()
@@ -653,13 +667,13 @@ async def _run_benchmark_mode(
     live: Live,
     progress: Progress | None = None,
     main_task: TaskID | None = None,
+    sample_count: int = 3,
 ) -> None:
     """Run PDF extraction benchmark across multiple libraries."""
     # Derived from the extractor registry (SSoT) so a new backend is
     # benchmarked automatically instead of being silently skipped.
     extractors_to_test = EXTRACTOR_NAMES
     benchmark_data = []
-    sample_count = app_settings.benchmark_sample_count
     if sample_count < len(file_paths):
         logger.info(
             "Benchmarking on the first %d of %d files (benchmark_sample_count)",
