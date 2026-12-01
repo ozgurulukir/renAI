@@ -498,23 +498,25 @@ async def _execute_processing_loop(
 def _print_final_summary(results: list[ProcessingResult], is_dry_run: bool = False) -> None:
     """Print the final static summary card to the terminal."""
     if is_dry_run:
-        table = Table(title="[bold yellow]renAI Dry-Run Preview Table[/bold yellow]")
-        table.add_column("Original File", style="cyan")
-        table.add_column("Proposed Target / Name", style="green")
-        table.add_column("Category", style="magenta")
-        table.add_column("Status", style="bold")
+        table = Table(title=orch_msg.Summary.DRY_RUN_TABLE_TITLE)
+        table.add_column(orch_msg.Summary.DRY_RUN_COL_ORIGINAL, style="cyan")
+        table.add_column(orch_msg.Summary.DRY_RUN_COL_TARGET, style="green")
+        table.add_column(orch_msg.Summary.DRY_RUN_COL_CATEGORY, style="magenta")
+        table.add_column(orch_msg.Summary.DRY_RUN_COL_STATUS, style="bold")
 
         for r in results:
-            orig_name = r.original_name or r.name or "Unknown"
-            dest_name = r.file_path.name if r.file_path else (r.name or "Skipped")
-            cat = r.category or "-"
+            orig_name = r.original_name or r.name or orch_msg.Summary.VALUE_UNKNOWN
+            dest_name = (
+                r.file_path.name if r.file_path else (r.name or orch_msg.Summary.VALUE_SKIPPED)
+            )
+            cat = r.category or orch_msg.Summary.VALUE_NO_CATEGORY
             # Dynamic strings (file names, error text) are passed as plain
             # Text renderables: brackets display verbatim and a markup-like
             # error string can never raise MarkupError and abort the command.
             status = (
-                Text("Ready", style="green")
+                Text(orch_msg.Summary.STATUS_READY, style="green")
                 if r.success
-                else Text(str(r.error or "Failed"), style="red")
+                else Text(str(r.error or orch_msg.Summary.STATUS_FAILED_WORD), style="red")
             )
             table.add_row(
                 Text(str(orig_name)),
@@ -568,9 +570,11 @@ def _print_final_summary(results: list[ProcessingResult], is_dry_run: bool = Fal
                 r.original_name
                 or r.name
                 or (r.file_path.name if r.file_path else None)
-                or "Unknown"
+                or orch_msg.Summary.VALUE_UNKNOWN
             )
-            error_text = _shorten_error_message(str(r.error or "Failed"))
+            error_text = _shorten_error_message(
+                str(r.error or orch_msg.Summary.STATUS_FAILED_WORD)
+            )
             failures_table.add_row(Text(str(file_name)), Text(error_text, style="red"))
 
         console.print()
