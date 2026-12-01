@@ -23,6 +23,10 @@ class RenAIError(Exception):
         self.file_path = file_path
         self.provider = provider
         self.cause = cause
+        # Also honor Python's chaining protocol: callers passing cause= expect
+        # tracebacks to render "... raised from" the original exception.
+        if cause is not None:
+            self.__cause__ = cause
 
 
 class ExtractionError(RenAIError):
