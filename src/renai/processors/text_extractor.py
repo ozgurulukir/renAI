@@ -12,6 +12,7 @@ from renai.cache.manager import (
     write_text_cache,
 )
 from renai.config import (
+    constants,
     get_max_text_read_size,
 )
 from renai.engines.ocr import OCREngine
@@ -308,7 +309,7 @@ class TextExtractor:
         try:
             from markitdown import MarkItDown
 
-            max_office_bytes = 50 * 1024 * 1024  # 50 MiB guard for MarkItDown
+            max_office_bytes = constants.MAX_OFFICE_BYTES  # 50 MiB guard for MarkItDown
             file_size = await asyncio.to_thread(lambda: file_path.stat().st_size)
             if file_size > max_office_bytes:
                 logger.error(

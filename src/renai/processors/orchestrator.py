@@ -143,7 +143,7 @@ async def setup_engines(
     # Mirror the CLI's vision guard: only demand a working vision provider when
     # vision output is actually requested. Stale vision config must not break
     # text-only runs, so misconfiguration degrades silently in that case.
-    vision_required = config.fallback_mode == FallbackMode.VISION or config.rename_images
+    vision_required = config.is_vision_required
     if vision_required and not (vision_provider and vision_model_name):
         raise ConfigurationError(orch_msg.Error.VISION_NOT_CONFIGURED)
 

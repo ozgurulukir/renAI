@@ -6,13 +6,14 @@ import pymupdf
 from PIL import Image
 from PIL.ExifTags import TAGS
 
+from ..config import constants
 from ..engines.llm import LLMEngine
 from ..engines.render import PageRenderer, RenderedPage, create_page_renderer
 from ..models.schemas import BookMetadata, ImageMetadata
 
 logger = logging.getLogger(__name__)
 
-MAX_VISION_IMAGE_BYTES = 50 * 1024 * 1024  # 50 MiB safety cap before reading into RAM
+MAX_VISION_IMAGE_BYTES = constants.MAX_VISION_IMAGE_BYTES  # 50 MiB cap before reading into RAM
 
 
 class VisualProcessor:

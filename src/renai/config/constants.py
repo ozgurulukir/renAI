@@ -30,6 +30,10 @@ APP_AUTHOR = False  # Set to False to ensure flat directory structure (LocalAppD
 MAX_DISPLAY_NAME_LENGTH = 50
 MAX_RECENT_ACTIVITIES = 5
 
+# File size safety caps (50 MiB) before reading files fully into RAM
+MAX_VISION_IMAGE_BYTES = 50 * 1024 * 1024
+MAX_OFFICE_BYTES = 50 * 1024 * 1024
+
 # Directory Configuration (using platformdirs for OS-agnostic paths)
 BASE_DIR = Path(__file__).parent.parent.resolve()
 PACKAGE_CONFIG_DIR = BASE_DIR / "config"
