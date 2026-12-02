@@ -214,11 +214,11 @@ async def test_run_benchmark_limits_files_to_sample_count():
 
     with (
         patch("renai.processors.orchestrator.console.print"),
-        patch("renai.processors.orchestrator.app_settings") as mock_settings,
         patch("time.perf_counter", _FakeClock(script=[0, 1] * 4)),
     ):
-        mock_settings.benchmark_sample_count = 2
-        await _run_benchmark_mode(processor, file_paths, mock_status_display, mock_live)
+        await _run_benchmark_mode(
+            processor, file_paths, mock_status_display, mock_live, sample_count=2
+        )
 
         # 4 extractors * 2 sampled files, not the full list of 5
         assert processor.benchmark_extract.call_count == 8
@@ -516,3 +516,68 @@ class TestEvalLog:
                 await orch._flush_eval_log()
 
         assert "Failed to flush evaluation log" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_concurrent_flushes_write_each_entry_exactly_once(self):
+        """Racing flushes must serialize on the eval-log lock: no duplicated or
+        stranded entries when a flush runs while the batched path is logging."""
+        import asyncio
+
+        import renai.processors.orchestrator as orch
+
+        for i in range(5):
+            await orch.log_evaluation_result(Path(f"c{i}.pdf"), "p", "m", {"t": i})
+
+        await asyncio.gather(orch._flush_eval_log(), orch._flush_eval_log())
+
+        lines = orch.EVAL_LOG_FILE.read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 5
+        assert [json.loads(line)["file"] for line in lines] == [
+            "c0.pdf",
+            "c1.pdf",
+            "c2.pdf",
+            "c3.pdf",
+            "c4.pdf",
+        ]
+        assert orch._eval_log_buffer == []
+
+    def test_eval_log_lock_rebinds_across_event_loops(self):
+        """Repeated asyncio.run calls must not reuse a lock bound to a dead loop.
+
+        The module-level lock is cached per loop; a library host that calls
+        run_pipeline multiple times (each with its own asyncio.run) would
+        otherwise raise "is bound to a different event loop" on contention.
+        """
+        import asyncio
+
+        import renai.processors.orchestrator as orch
+
+        async def capture():
+            return orch._get_eval_log_lock()
+
+        first = asyncio.run(capture())
+        second = asyncio.run(capture())
+
+        assert first is not second
+
+
+@pytest.mark.asyncio
+async def test_benchmark_sample_count_comes_from_config_not_settings():
+    """The benchmark sample count travels through ProcessingConfig; the pipeline
+    module must not read the settings singleton at call time."""
+    import renai.processors.orchestrator as orch
+
+    processor = MagicMock()
+    file_paths = [Path(f"s{i}.pdf") for i in range(6)]
+    config = ProcessingConfig(mode="rename", benchmark=True, benchmark_sample_count=4)
+
+    with (
+        patch.object(orch, "_run_benchmark_mode", new_callable=AsyncMock) as mock_bench,
+        patch.object(orch, "console", Console(width=200)),
+    ):
+        results = await orch._execute_processing_loop(processor, file_paths, "openai", None, config)
+
+    assert results == []
+    assert mock_bench.call_args.kwargs["sample_count"] == 4
+    # The call-time settings read is gone from the pipeline module entirely.
+    assert not hasattr(orch, "app_settings")

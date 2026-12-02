@@ -38,6 +38,7 @@ class ProcessingConfig(BaseModel):
     update_metadata: bool = False
     add_exif_date: bool = False
     benchmark: bool = False
+    benchmark_sample_count: int = Field(default=3, ge=1)
     vision_max_pages: int = 3
     vision_provider: str | None = None
     vision_model: str | None = None
@@ -108,6 +109,7 @@ class ProcessingConfig(BaseModel):
             "text_length": s.text_length,
             "text_extraction": s.text_extraction,
             "extraction_pages": s.extraction_pages,
+            "benchmark_sample_count": s.benchmark_sample_count,
             "skip_ocr_checks": s.skip_needs_ocr,
             "move_scan_failures": s.move_scan_failures,
             "fallback_mode": FallbackMode(s.fallback_mode),

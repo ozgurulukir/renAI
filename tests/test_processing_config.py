@@ -164,9 +164,9 @@ def test_setup_engines_reads_config_not_settings(monkeypatch):
     monkeypatch.setattr(orch, "get_api_key", lambda p: "k")
     monkeypatch.setattr(orch, "get_effective_model", lambda p: "m")
     # Sentinels proving setup_engines does not consult these globals:
-    monkeypatch.setattr(orch.app_settings, "ocr_workers", 999, raising=False)
-    monkeypatch.setattr(orch.app_settings, "llm_max_tokens", 999, raising=False)
-    monkeypatch.setattr(orch.app_settings, "llm_rpm_limit", 999, raising=False)
+    monkeypatch.setattr(app_settings, "ocr_workers", 999, raising=False)
+    monkeypatch.setattr(app_settings, "llm_max_tokens", 999, raising=False)
+    monkeypatch.setattr(app_settings, "llm_rpm_limit", 999, raising=False)
 
     import asyncio
 
@@ -183,6 +183,16 @@ def test_setup_engines_reads_config_not_settings(monkeypatch):
     assert policy.temperature == 0.1
     assert policy.timeout == 240.0
     assert policy.refine_mode == "never"
+
+
+def test_from_app_settings_maps_benchmark_sample_count(monkeypatch):
+    """benchmark_sample_count flows through the single population path so the
+    benchmark sample slice is config-borne like every other knob."""
+    monkeypatch.setattr(app_settings, "benchmark_sample_count", 7)
+
+    config = ProcessingConfig.from_app_settings()
+
+    assert config.benchmark_sample_count == 7
 
 
 def test_llm_rpm_limit_zero_means_unlimited(monkeypatch):
