@@ -3,6 +3,7 @@ import json
 import logging
 import threading
 import time
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -52,8 +53,27 @@ logger = logging.getLogger(__name__)
 console = Console()
 
 _eval_log_buffer: list[dict[str, Any]] = []
-_eval_log_lock = asyncio.Lock()
+_eval_log_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
 _EVAL_LOG_BATCH_SIZE = 50
+
+
+def _get_eval_log_lock() -> asyncio.Lock:
+    """Return the eval-log lock bound to the current event loop.
+
+    A module-level ``asyncio.Lock`` binds to the first loop that has to wait on
+    it. Repeated ``asyncio.run`` calls (library hosts, tests) would then raise
+    "is bound to a different event loop". Keep one lock per loop (weak-keyed so
+    finished loops are collected) so each run gets its own.
+    """
+    loop = asyncio.get_running_loop()
+    lock = _eval_log_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _eval_log_locks[loop] = lock
+    return lock
+
 
 # Cap per-file error text in the summary failure table: raw API error payloads
 # can run to hundreds of characters, and the reason line must stay scannable.
@@ -324,7 +344,7 @@ async def log_evaluation_result(
         "metadata": metadata,
         "error": error,
     }
-    async with _eval_log_lock:
+    async with _get_eval_log_lock():
         _eval_log_buffer.append(entry)
         if len(_eval_log_buffer) >= _EVAL_LOG_BATCH_SIZE:
             await _flush_eval_log_locked()
@@ -336,12 +356,12 @@ async def _flush_eval_log() -> None:
     Acquires the eval-log lock: concurrent library callers (or a flush racing
     a still-alive sibling task) must never double-write or strand entries.
     """
-    async with _eval_log_lock:
+    async with _get_eval_log_lock():
         await _flush_eval_log_locked()
 
 
 async def _flush_eval_log_locked() -> None:
-    """Flush the buffer assuming the caller holds ``_eval_log_lock``.
+    """Flush the buffer assuming the caller holds the eval-log lock.
 
     ``asyncio.Lock`` is not reentrant, so the batched logging path calls this
     variant inside its own locked section instead of the public wrapper.

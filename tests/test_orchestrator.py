@@ -541,6 +541,25 @@ class TestEvalLog:
         ]
         assert orch._eval_log_buffer == []
 
+    def test_eval_log_lock_rebinds_across_event_loops(self):
+        """Repeated asyncio.run calls must not reuse a lock bound to a dead loop.
+
+        The module-level lock is cached per loop; a library host that calls
+        run_pipeline multiple times (each with its own asyncio.run) would
+        otherwise raise "is bound to a different event loop" on contention.
+        """
+        import asyncio
+
+        import renai.processors.orchestrator as orch
+
+        async def capture():
+            return orch._get_eval_log_lock()
+
+        first = asyncio.run(capture())
+        second = asyncio.run(capture())
+
+        assert first is not second
+
 
 @pytest.mark.asyncio
 async def test_benchmark_sample_count_comes_from_config_not_settings():
