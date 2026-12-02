@@ -437,7 +437,13 @@ async def _execute_processing_loop(
         # Standard Mode (Rename, Organize, Evaluate)
         async def _process_task(f_path: Path) -> ProcessingResult:
             async with semaphore:
-                status_display.update(orch_msg.Status.SCANNING.format(f_path.name))
+                # Status rendering is best-effort: a display failure must not
+                # keep this file (or its siblings) from being processed.
+                try:
+                    status_display.update(orch_msg.Status.SCANNING.format(f_path.name))
+                except Exception as e:
+                    logger.error("Failed to update status for %s: %s", f_path.name, e)
+                    logger.debug("Status update details for %s", f_path.name, exc_info=True)
 
                 # An unexpected crash in one file must not abort the batch: the
                 # worker synthesizes a failure record with the same shape as
@@ -453,12 +459,7 @@ async def _execute_processing_loop(
                 except Exception as e:
                     logger.error("Failed to process %s: %s", f_path.name, e)
                     logger.debug("Failure details for %s", f_path.name, exc_info=True)
-                    res = ProcessingResult(
-                        success=False,
-                        name=f_path.name,
-                        original_name=f_path.name,
-                        error=str(e),
-                    )
+                    res = ProcessingResult.failure(f_path.name, e)
                 if config.mode == "evaluate":
                     # Record the engine that actually produced the metadata:
                     # vision fallback results carry the vision provider/model.
@@ -484,10 +485,17 @@ async def _execute_processing_loop(
                             "Evaluation-log failure details for %s", f_path.name, exc_info=True
                         )
 
-                status_display.update(res)
-                progress.advance(main_task)
-                if progress_tracker is not None:
-                    progress_tracker["processed"] = status_display.processed
+                # Progress bookkeeping is also best-effort. A Rich failure or a
+                # bad tracker here must not escape the worker and cancel the
+                # sibling tasks still waiting in asyncio.gather.
+                try:
+                    status_display.update(res)
+                    progress.advance(main_task)
+                    if progress_tracker is not None:
+                        progress_tracker["processed"] = status_display.processed
+                except Exception as e:
+                    logger.error("Failed to update progress for %s: %s", f_path.name, e)
+                    logger.debug("Progress update details for %s", f_path.name, exc_info=True)
 
                 return res
 

@@ -15,3 +15,12 @@ class ProcessingResult:
     metadata: dict | None = None  # To satisfy existing code/tests
     error: str | None = None
     used_vision: bool = False  # True when the vision engine produced the metadata
+
+    @classmethod
+    def failure(cls, name: str | None, error: str | BaseException) -> "ProcessingResult":
+        """Build the canonical failure result used by the processor and orchestrator.
+
+        Keeping this shape in one place stops the two catch-all paths from
+        drifting apart (for example one gaining a field the summary relies on).
+        """
+        return cls(success=False, name=name, original_name=name, error=str(error))
