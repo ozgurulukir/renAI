@@ -1038,12 +1038,33 @@ class TestConstantHelpers:
         tree = ast.parse(Path(constants.__file__).read_text(encoding="utf-8"))
         settings_imports = set()
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module and "settings" in node.module:
-                settings_imports.add(node.module)
+            if isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                if "settings" in module:
+                    settings_imports.add(module)
+                # Catch ``from renai.config import settings``.
+                settings_imports.update(
+                    f"{module}.{alias.name}"
+                    for alias in node.names
+                    if "settings" in alias.name
+                )
             elif isinstance(node, ast.Import):
                 settings_imports.update(
                     alias.name for alias in node.names if "settings" in alias.name
                 )
+            elif isinstance(node, ast.Call):
+                func = node.func
+                is_dynamic_import = (
+                    (isinstance(func, ast.Name) and func.id == "__import__")
+                    or (
+                        isinstance(func, ast.Attribute)
+                        and func.attr in {"import_module", "__import__"}
+                    )
+                )
+                if is_dynamic_import and node.args:
+                    argument = node.args[0]
+                    if isinstance(argument, ast.Constant) and "settings" in str(argument.value):
+                        settings_imports.add(str(argument.value))
         assert settings_imports == set()
 
     def test_settings_backed_accessors_come_from_paths(self):
