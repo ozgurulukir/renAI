@@ -190,6 +190,14 @@ def _analyze_exception(exc_value: BaseException) -> tuple[str, str]:
             err.FILE_NOT_FOUND_WHY.format(exc_value.filename or exc_str),
             err.FILE_NOT_FOUND_HOW,
         )
+    elif isinstance(exc_value, FileOperationError) and "does not exist" in exc_str:
+        # Missing-source failures now use the module's FileOperationError
+        # contract; keep the file-not-found remediation instead of the generic
+        # file-operation hint.
+        result = (
+            err.FILE_NOT_FOUND_WHY.format(exc_value.file_path or exc_str),
+            err.FILE_NOT_FOUND_HOW,
+        )
     else:
         type_map: tuple[tuple[type[BaseException], str, str], ...] = (
             (PermissionError, err.PERMISSION_WHY, err.PERMISSION_HOW),

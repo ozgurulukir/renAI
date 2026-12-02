@@ -193,6 +193,15 @@ def test_analyze_exception():
         err.FILE_NOT_FOUND_HOW,
     )
 
+    # Missing source routed through the file-ops contract keeps the same hint.
+    missing_source = FileOperationError(
+        "Source file /tmp/missing.pdf does not exist", file_path="/tmp/missing.pdf"
+    )
+    assert _analyze_exception(missing_source) == (
+        err.FILE_NOT_FOUND_WHY.format("/tmp/missing.pdf"),
+        err.FILE_NOT_FOUND_HOW,
+    )
+
     # Permission error
     assert _analyze_exception(PermissionError("Permission denied")) == (
         err.PERMISSION_WHY,
