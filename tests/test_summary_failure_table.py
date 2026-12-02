@@ -76,6 +76,47 @@ def test_summary_omits_failure_table_in_dry_run():
     assert "boom" in exported  # dry-run preview table still shows it
 
 
+def test_summary_dry_run_table_renders_message_keys():
+    """The dry-run preview renders through the messages SSOT, not inline literals.
+
+    Markup-stripped export must contain the table title, all four column
+    headers, and the plain status/fallback words.
+    """
+    import re
+
+    from renai.messages import orchestrator as orch_msg
+
+    results = [
+        ProcessingResult(success=True, file_path=Path("ok.epub"), original_name="ok.epub"),
+        ProcessingResult(
+            success=False,
+            file_path=Path("bad.epub"),
+            name="bad.epub",
+            original_name="bad.epub",
+            error="boom",
+        ),
+        ProcessingResult(success=False, name=None),
+    ]
+
+    with patch.object(orch, "console", Console(record=True, width=200)) as patched:
+        orch._print_final_summary(results, is_dry_run=True)
+        exported = patched.export_text()
+
+    def plain(text: str) -> str:
+        return re.sub(r"\[/?[a-z ]+\]", "", text)
+
+    assert plain(orch_msg.Summary.DRY_RUN_TABLE_TITLE) in exported
+    assert orch_msg.Summary.DRY_RUN_COL_ORIGINAL in exported
+    assert orch_msg.Summary.DRY_RUN_COL_TARGET in exported
+    assert orch_msg.Summary.DRY_RUN_COL_CATEGORY in exported
+    assert orch_msg.Summary.DRY_RUN_COL_STATUS in exported
+    assert orch_msg.Summary.STATUS_READY in exported
+    assert orch_msg.Summary.VALUE_SKIPPED in exported
+    assert orch_msg.Summary.STATUS_FAILED_WORD in exported
+    assert orch_msg.Summary.VALUE_UNKNOWN in exported
+    assert orch_msg.Summary.VALUE_NO_CATEGORY in exported
+
+
 def test_summary_failure_table_truncates_long_error():
     """Huge API error payloads collapse to one scannable, truncated line."""
     results = [

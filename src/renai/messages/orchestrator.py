@@ -29,6 +29,17 @@ class Summary:
     FAILURES_FILE_HEADER = "Failed File"
     FAILURES_ERROR_HEADER = "Error"
     FAILURES_ERROR_SUFFIX = "… (truncated; set RENAI_LOG_LEVEL=DEBUG for the full traceback)"
+    # Dry-run preview table
+    DRY_RUN_TABLE_TITLE = "[bold yellow]renAI Dry-Run Preview Table[/bold yellow]"
+    DRY_RUN_COL_ORIGINAL = "Original File"
+    DRY_RUN_COL_TARGET = "Proposed Target / Name"
+    DRY_RUN_COL_CATEGORY = "Category"
+    DRY_RUN_COL_STATUS = "Status"
+    STATUS_READY = "Ready"
+    STATUS_FAILED_WORD = "Failed"
+    VALUE_SKIPPED = "Skipped"
+    VALUE_UNKNOWN = "Unknown"
+    VALUE_NO_CATEGORY = "-"
 
 
 class Error:
