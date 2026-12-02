@@ -3,6 +3,7 @@ renai.cache - Cache management
 """
 
 from .manager import (
+    Cache,
     CacheSource,
     MetadataCacheKey,
     TextCacheKey,
@@ -14,6 +15,7 @@ from .manager import (
 )
 
 __all__ = [
+    "Cache",
     "CacheSource",
     "MetadataCacheKey",
     "TextCacheKey",

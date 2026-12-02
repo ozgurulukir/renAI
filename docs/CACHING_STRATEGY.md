@@ -272,10 +272,10 @@ $ renai process "C:/Photos" --rename-images --provider openrouter --model openai
 
 ## API Reference
 
-### Cache Keys and Records (`renai.cache.manager`)
+### Cache Keys and Records (`renai.cache`)
 
 ```python
-from renai.cache.manager import (
+from renai.cache import (
     Cache,               # Deep interface: read_text/write_text/read_metadata/write_metadata/clear
     CacheSource,         # Persisted provenance returned alongside a metadata hit
     MetadataCacheKey,    # Structured metadata key (file_hash, provider, model, mode, use_vision)
@@ -288,7 +288,7 @@ from renai.cache.manager import (
 )
 ```
 
-`Cache(cache_root)` is the deep interface: SQLite connections, pruning, legacy-file fallback and corruption reset are private details, and instances rooted at different directories hold independent state. The module-level functions above are compatibility delegates that construct a `Cache` for the requested root; new library code should hold a `Cache` instance directly.
+`Cache(cache_root)` is the deep interface: SQLite connections, pruning, legacy-file fallback and corruption reset are private details, and instances rooted at different directories hold independent database and legacy-file state. `clear()` additionally sweeps the process-global OCR debug directory, which is serialized across instances. The module-level functions above are compatibility delegates that construct a `Cache` for the requested root; new library code should hold a `Cache` instance directly.
 
 `MetadataCacheKey.provider` / `.model` do not select or validate current rows; they exist so pre-provenance rows can still be found and validated. `CacheSource` carries `is_vision_doc`, `rule_signature`, `produced_by_provider`, and `produced_by_model`.
 

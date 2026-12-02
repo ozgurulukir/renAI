@@ -24,6 +24,10 @@ logger = logging.getLogger(__name__)
 _root_locks: dict[Path, threading.Lock] = {}
 _root_locks_guard = threading.Lock()
 
+# The OCR debug directory is process-global, so clearing it must be serialized
+# across caches rooted at different directories.
+_debug_cache_lock = threading.Lock()
+
 
 def _lock_for_root(root: Path) -> threading.Lock:
     key = root.resolve()
@@ -37,8 +41,9 @@ class _CacheStore:
     One connection is opened per cache root (lazily, on first use) and reused
     for every operation, instead of opening a fresh connection and re-running
     the secure-dir setup, DDL, and PRAGMAs on each call. All use is serialized
-    by ``_cache_lock`` held by the public operations, so a single connection
-    with ``check_same_thread=False`` is safe across worker threads. A broken
+    by the per-root lock from ``_lock_for_root`` held by the public
+    operations, so a single connection with ``check_same_thread=False`` is
+    safe across worker threads. A broken
     connection is discarded so the next operation opens a fresh one rather
     than poisoning the store for the rest of the run.
     """
@@ -289,7 +294,8 @@ def _get_db_connection(db_dir: Path) -> contextlib.AbstractContextManager[sqlite
 
     The connection is opened (secure dir, WAL, DDL, synchronous pragma) on
     first use and reused for every subsequent operation against the same
-    cache root. The caller must hold ``_cache_lock``.
+    cache root. The caller must hold the per-root lock from
+    ``_lock_for_root(db_dir)``.
     """
     key = db_dir.resolve()
     store = _stores.get(key)
@@ -372,8 +378,8 @@ def _parse_metadata_row(
     identity and are NOT judged here — the caller owns the producing-identity
     validation. Legacy rows without the marker keep the old behavior: their
     provider/model columns are compared against ``provider``/``model`` and
-    mismatches are deleted. The caller holds ``_cache_lock`` and an open
-    connection.
+    mismatches are deleted. The caller holds the per-root lock from
+    ``_lock_for_root`` and an open connection.
     """
     cached_provider, cached_model, metadata_json = row
 
@@ -431,7 +437,8 @@ def _read_provenance_cache_data(
     on a miss the pre-provenance key (which embedded provider/model) is tried so
     rows written by earlier versions stay readable. Returns
     ``(cache_data, producing_identity)`` with ``producing_identity=None`` for
-    legacy rows, or ``None`` on a miss. The caller must hold ``_cache_lock``.
+    legacy rows, or ``None`` on a miss. The caller must hold the per-root
+    lock from ``_lock_for_root(cache_dir)``.
     Reserved keys other than the producing identity (e.g. ``_is_vision_doc``)
     are left in the dict for the caller.
     """
@@ -816,8 +823,9 @@ def clear_all_cache(cache_dir: Path | None = None) -> dict[str, int]:
 def _reset_corrupt_db(cache_dir: Path) -> int:
     """Delete a corrupt ``cache.db`` (with sidecars) and recreate an empty store.
 
-    The caller holds ``_cache_lock``. Returns 1 on a successful reset, 0 when
-    the corrupt files could not be removed (the failure is reported honestly
+    The caller holds the per-root lock from ``_lock_for_root(cache_dir)``.
+    Returns 1 on a successful reset, 0 when the corrupt files could not be
+    removed (the failure is reported honestly
     by the caller surfacing ``db_reset = 0``).
     """
     key = cache_dir.resolve()
@@ -845,19 +853,20 @@ def _reset_corrupt_db(cache_dir: Path) -> int:
 
 
 def _clear_debug_cache() -> int:
-    """Clear OCR debug directory."""
-    if not DEBUG_DIR.exists():
-        return 0
-    try:
-        if DEBUG_DIR.is_dir():
-            count = len(list(DEBUG_DIR.glob("*")))
-            shutil.rmtree(DEBUG_DIR)
-            return count
-        DEBUG_DIR.unlink()
-        return 1
-    except Exception as e:
-        logger.warning(f"Failed to clear ocr_debug cache at {DEBUG_DIR}: {e}")
-        return 0
+    """Clear the process-global OCR debug directory."""
+    with _debug_cache_lock:
+        if not DEBUG_DIR.exists():
+            return 0
+        try:
+            if DEBUG_DIR.is_dir():
+                count = len(list(DEBUG_DIR.glob("*")))
+                shutil.rmtree(DEBUG_DIR)
+                return count
+            DEBUG_DIR.unlink()
+            return 1
+        except Exception as e:
+            logger.warning(f"Failed to clear ocr_debug cache at {DEBUG_DIR}: {e}")
+            return 0
 
 
 def _clear_models_dev_cache(cache_dir: Path) -> int:
