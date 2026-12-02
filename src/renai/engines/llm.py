@@ -42,12 +42,15 @@ def _current_rate_limit_error() -> type[Exception]:
     return RateLimitError
 
 
-# Backward-compatible module-level helpers. The implementations now live in
-# dedicated modules, but these names stay importable for library callers.
+# Backward-compatible module-level names. These preserve imports for library
+# callers; they are not patch seams, because the extracted modules call their
+# own implementations.
 _extract_retry_after_seconds = extract_retry_after_seconds
 _filter_model_fields = filter_model_fields
 _neutralise_closing_tags = prompts.neutralise_closing_tags
 _classify_llm_error = classify_llm_error
+_merge_refined_metadata = merge_refined_metadata
+_is_placeholder_value = prompts.is_placeholder_value
 
 
 @dataclass(frozen=True)
@@ -101,20 +104,38 @@ class LLMEngine:
             client_factory=AsyncOpenAI,
             rate_limit_error_getter=_current_rate_limit_error,
         )
+        self._validator = MetadataValidator({}, {}, logger)
         self.allowed_categories = get_allowed_categories()
         self.image_categories = get_image_categories()
-        self._validator = MetadataValidator(self.allowed_categories, self.image_categories, logger)
         # Path to the prompts directory within the package
         self.prompts_dir = Path(__file__).parent.parent / "prompts"
         self._templates = self._load_all_templates()
 
     @property
-    def client(self) -> Any:
+    def allowed_categories(self) -> dict[str, list]:
+        """Effective document category allowlist (live for prompts and validation)."""
+        return self._validator.allowed_categories
+
+    @allowed_categories.setter
+    def allowed_categories(self, value: dict[str, list]) -> None:
+        self._validator.allowed_categories = value
+
+    @property
+    def image_categories(self) -> dict[str, list]:
+        """Effective image category allowlist (live for prompts and validation)."""
+        return self._validator.image_categories
+
+    @image_categories.setter
+    def image_categories(self, value: dict[str, list]) -> None:
+        self._validator.image_categories = value
+
+    @property
+    def client(self) -> AsyncOpenAI:
         """The injected transport's SDK client (kept patchable by callers/tests)."""
         return self._transport.client
 
     @client.setter
-    def client(self, value: Any) -> None:
+    def client(self, value: AsyncOpenAI) -> None:
         self._transport.client = value
 
     @property

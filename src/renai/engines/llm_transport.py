@@ -113,13 +113,17 @@ class LLMTransport:
         headers: dict[str, str] | None,
         context_name: str,
         *,
-        sleep: Sleep = asyncio.sleep,
+        sleep: Sleep | None = None,
     ) -> str | None:
         """Call the LLM API with progressive exponential backoff.
 
         ``sleep`` is injected so tests can assert retry behavior without
         actually waiting; the facade passes the ``asyncio.sleep`` it observes.
         """
+        if sleep is None:
+            # Resolve at call time so patching ``asyncio.sleep`` still works for
+            # direct transport users.
+            sleep = asyncio.sleep
         backoff_sec = self.call_policy.backoff_initial
         max_backoff_sec = self.call_policy.backoff_max
         max_attempts = self.call_policy.transport_max_attempts
