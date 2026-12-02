@@ -1,5 +1,6 @@
 import asyncio
 import time
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -34,12 +35,11 @@ class TestAsyncRateLimiterAcquire:
     @pytest.mark.asyncio
     async def test_first_acquire_does_not_wait(self):
         rl = AsyncRateLimiter(rpm=60)
-        start = time.perf_counter()
-        await rl.acquire()
-        elapsed = time.perf_counter() - start
-        # A not-yet-limited acquire takes ~0s; 0.5s leaves CI scheduling
-        # headroom while still failing any real 1s rate-limit wait.
-        assert elapsed < 0.5
+        # Assert the behavior, not the clock: a loaded runner can make any
+        # wall-clock ceiling flake, but an immediate acquire never sleeps.
+        with patch("renai.utils.rate_limiter.asyncio.sleep", new_callable=AsyncMock) as sleep:
+            await rl.acquire()
+        sleep.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_second_acquire_waits_for_delay(self):
@@ -56,11 +56,10 @@ class TestAsyncRateLimiterAcquire:
     @pytest.mark.asyncio
     async def test_zero_rpm_acquire_returns_immediately(self):
         rl = AsyncRateLimiter(rpm=0)
-        start = time.perf_counter()
-        await rl.acquire()
-        await rl.acquire()
-        elapsed = time.perf_counter() - start
-        assert elapsed < 0.5
+        with patch("renai.utils.rate_limiter.asyncio.sleep", new_callable=AsyncMock) as sleep:
+            await rl.acquire()
+            await rl.acquire()
+        sleep.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_concurrent_acquires_are_serialized(self):
@@ -79,32 +78,27 @@ class TestAsyncRateLimiterAcquire:
 
     @pytest.mark.asyncio
     async def test_acquire_after_delay_does_not_wait(self):
-        # rpm=60 (1s delay) so the "did not wait" ceiling has absolute scheduler
-        # headroom: with tiny delays (rpm=600) any meaningful ceiling sits within
-        # ~50ms of real event-loop jitter on loaded CI.
         rl = AsyncRateLimiter(rpm=60)
         await rl.acquire()
-        # One full delay plus slack guarantees the bucket is refilled to full.
-        await asyncio.sleep(rl.delay + 0.1)
-        start = time.perf_counter()
-        await rl.acquire()
-        elapsed = time.perf_counter() - start
-        # A not-yet-refilled bucket would still wait ~0.9s here; an immediate
-        # acquire takes ~0s. 0.5s fails any full-delay wait while tolerating
-        # CI scheduling jitter.
-        assert elapsed < 0.5
+        # Capture the real sleep before patching: the patch replaces the shared
+        # asyncio module attribute, so the refill delay must use this reference.
+        real_sleep = asyncio.sleep
+        await real_sleep(rl.delay + 0.1)
+        with patch("renai.utils.rate_limiter.asyncio.sleep", new_callable=AsyncMock) as sleep:
+            await rl.acquire()
+        sleep.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_token_bucket_burst_capacity(self):
         rl = AsyncRateLimiter(rpm=60, capacity=2)
-        start = time.perf_counter()
-        await rl.acquire()
-        await rl.acquire()
-        burst_elapsed = time.perf_counter() - start
-        # Two tokens are available immediately; 0.5s tolerates CI jitter while
-        # still failing a wait for a refill.
-        assert burst_elapsed < 0.5
+        with patch("renai.utils.rate_limiter.asyncio.sleep", new_callable=AsyncMock) as sleep:
+            await rl.acquire()
+            await rl.acquire()
+        # Both burst tokens were available immediately; no refill was awaited.
+        sleep.assert_not_awaited()
 
+        # The third acquire must actually wait for a refill — keep the real
+        # clock here because the wait itself is the behavior under test.
         start_third = time.perf_counter()
         await rl.acquire()
         third_elapsed = time.perf_counter() - start_third

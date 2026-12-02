@@ -3,7 +3,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from renai.cache.manager import TextCacheKey
+from renai.cache.manager import TextCacheKey, text_settings_fingerprint
+from renai.engines.ocr import OCREngine
 from renai.processors.text_extractor import TextExtractor
 
 
@@ -62,3 +63,72 @@ class TestHashingOptimization:
             key = mock_read_cache.call_args[0][0]
             assert isinstance(key, TextCacheKey)
             assert key.file_hash == computed_hash
+
+
+class TestOCRKnobsReachTextCacheFingerprint:
+    """End-to-end guard against same-typed field swaps in ``text_extractor.py``.
+
+    The engine-side seam is covered in isolation elsewhere; this test drives a
+    real ``OCREngine`` through ``TextExtractor.extract()`` and inspects the key
+    actually handed to the cache read.
+    """
+
+    async def _fingerprint_for(self, tmp_path: Path, engine: OCREngine) -> str:
+        extractor = TextExtractor(ocr_engine=engine)
+        with (
+            patch(
+                "renai.processors.text_extractor.read_text_cache",
+                return_value="cached text",
+            ) as read_cache,
+            patch("renai.processors.text_extractor.write_text_cache"),
+        ):
+            text = await extractor.extract(tmp_path / "book.pdf", file_hash="fixed-hash")
+
+        assert text == "cached text"
+        key = read_cache.call_args[0][0]
+        assert isinstance(key, TextCacheKey)
+        assert key.file_hash == "fixed-hash"
+
+        # Recompute the fingerprint with the intended field mapping. Merely
+        # comparing two different engines cannot detect a swap of two
+        # same-typed knobs (e.g. ``ocr_psm`` and ``ocr_head_pages``), because
+        # a permutation still changes the digest between the two runs.
+        ocr = engine.text_cache_fingerprint_inputs()
+        expected = text_settings_fingerprint(
+            text_length=extractor.target_length,
+            extraction_mode=extractor.text_extraction_mode,
+            head_ratio=extractor.head_ratio,
+            extraction_pages=extractor.extraction_pages,
+            extractor=extractor.extractor_name,
+            ocr_lang=ocr.ocr_lang,
+            ocr_dpi=ocr.ocr_dpi,
+            ocr_psm=ocr.ocr_psm,
+            ocr_enhanced=ocr.ocr_enhanced,
+            use_mutool=ocr.use_mutool,
+            ocr_head_pages=ocr.ocr_head_pages,
+            ocr_tail_pages=ocr.ocr_tail_pages,
+            subprocess_timeout=ocr.subprocess_timeout,
+            mutool_path=ocr.mutool_path,
+        )
+        assert key.settings_fingerprint == expected
+        return key.settings_fingerprint
+
+    @pytest.mark.asyncio
+    async def test_psm_change_changes_settings_fingerprint(self, tmp_path: Path) -> None:
+        first = await self._fingerprint_for(
+            tmp_path, OCREngine(use_mutool=False, silent=True, ocr_lang="eng", psm=3)
+        )
+        second = await self._fingerprint_for(
+            tmp_path, OCREngine(use_mutool=False, silent=True, ocr_lang="eng", psm=6)
+        )
+        assert first != second
+
+    @pytest.mark.asyncio
+    async def test_head_pages_change_changes_settings_fingerprint(self, tmp_path: Path) -> None:
+        first = await self._fingerprint_for(
+            tmp_path, OCREngine(use_mutool=False, silent=True, ocr_lang="eng", head_pages=5)
+        )
+        second = await self._fingerprint_for(
+            tmp_path, OCREngine(use_mutool=False, silent=True, ocr_lang="eng", head_pages=9)
+        )
+        assert first != second

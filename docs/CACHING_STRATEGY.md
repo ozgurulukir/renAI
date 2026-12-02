@@ -43,6 +43,18 @@ The text cache key is generated using:
 > format can never match a `v2` key: they are natural misses and are simply repopulated on
 > the next extraction — no migration step.
 
+#### Custom OCR engines
+
+`TextExtractor` does not reach into OCR engine internals. With caching enabled it calls
+`text_cache_fingerprint_inputs()` on the engine and folds the returned `OCRFingerprintInputs`
+snapshot into `settings_fingerprint`. **Custom OCR engine implementations must provide this
+method** whenever text caching is enabled; otherwise extraction fails before any cache lookup.
+The returned object must expose the same fields as `renai.engines.ocr.OCRFingerprintInputs`:
+`ocr_lang`, `ocr_dpi`, `ocr_psm`, `ocr_enhanced`, `use_mutool`, `ocr_head_pages`,
+`ocr_tail_pages`, `subprocess_timeout`, and `mutool_path`. Pass `use_cache=False` to bypass
+both the seam and the cache entirely, which is what benchmark mode does when timing raw
+extraction.
+
 ### Metadata Cache Key
 
 The metadata cache key is generated using:
@@ -351,7 +363,8 @@ renai cache
 | 2026-11-05 | Folder-rule signature keys metadata cache; corrupt `cache.db` fails loudly instead of silently falling back to legacy JSON |
 | 2026-11-14 | **v2.4.0**: Structured cache keys replaced path-based helpers; metadata keys became identity-free with producing-engine provenance validation |
 | 2026-11-26 | **#246**: Text keys carry the fallback mode and a fingerprint of text-affecting settings (`v2` grammar; old rows are natural misses). **#247**: Metadata rows carry a prompt/schema/app-version fingerprint and a signed global category list; `PRAGMA user_version` records the store schema. **#248**: `renai cache` resets a corrupt DB honestly, `VACUUM`s to reclaim space, derives the models.dev path from the cache root, and uses a short busy timeout. **#249**: Concurrent identical metadata requests share one underlying extraction call |
+| 2026-12-02 | **#324**: Documented the `text_cache_fingerprint_inputs()` requirement for custom OCR engines; added an end-to-end test proving OCR knobs reach the text-cache key |
 
 ## Status
 
-Last updated: 2026-11-28
+Last updated: 2026-12-02
