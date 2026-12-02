@@ -163,6 +163,7 @@ def test_analyze_exception():
         ExtractionError,
         FileOperationError,
         LLMError,
+        MissingSourceError,
         OCRError,
         RenAIError,
     )
@@ -194,7 +195,7 @@ def test_analyze_exception():
     )
 
     # Missing source routed through the file-ops contract keeps the same hint.
-    missing_source = FileOperationError(
+    missing_source = MissingSourceError(
         "Source file /tmp/missing.pdf does not exist", file_path="/tmp/missing.pdf"
     )
     assert _analyze_exception(missing_source) == (

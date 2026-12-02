@@ -16,19 +16,21 @@ from renai import safe_copy_file, safe_move_file  # or: from renai.file_ops impo
 - `safe_copy_file(source, dest, *, ...)` — copy a file with the same safety checks.
   The source stays in place, so no undo entry is recorded.
 
-Both return the resolved destination `Path`. When the destination already holds identical
-content, the helper returns it without transferring anything.
+Both return the final destination `Path`: the requested path, or a collision-free sibling
+when a same-named file already exists. For copies, an identical destination is returned
+without transferring anything. Moves never leave the source behind: a same-content
+destination resolves to a unique sibling so the input folder is always drained (#285).
 
 ## Exception contract
 
-All failures are `renai.exceptions.RenAIError` subclasses, so pipeline callers can catch one
-hierarchy. `FileOperationError` is **not** an `OSError`; the missing-source case is therefore
-represented by a subclass that is both.
+Pre-flight failures are `renai.exceptions.RenAIError` subclasses, so pipeline callers can catch
+one hierarchy; transfer errors are re-raised unchanged. `FileOperationError` is **not** an
+`OSError`; the missing-source case is therefore represented by a subclass that is both.
 
 | Condition | Raised exception | Also catchable as | `file_path` |
 | :--- | :--- | :--- | :---: |
 | Source does not exist | `MissingSourceError` | `FileNotFoundError`, `OSError` | Source path |
-| Escapes `root_dir` / `source_root` | `FileOperationError` | `RenAIError` | Boundary arg |
+| Escapes `root_dir` / `source_root` | `FileOperationError` | `RenAIError` | — |
 | Undo entry cannot be recorded | `FileOperationError` | `RenAIError` | — |
 | Underlying transfer fails | Original OS exception | — | — |
 
@@ -67,5 +69,6 @@ filesystem.
 ## Undo journal
 
 `safe_move_file` records an undo entry before the transfer and removes it if the transfer
-fails, so a reported move is always undoable. The journal lives beside the cache directory and
-is scoped by run ID. See the [CLI Reference](cli-reference.md) for `renai undo`.
+fails, so a reported move is always undoable. The journal lives inside the cache directory
+(`<cache_dir>/undo_journal.jsonl`) and is scoped by run ID. See the
+[CLI Reference](cli-reference.md) for `renai undo`.

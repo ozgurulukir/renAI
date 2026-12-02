@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from renai.exceptions import FileOperationError
+from renai.exceptions import FileOperationError, MissingSourceError
 from renai.file_ops import safe_copy_file, safe_move_file
 from renai.file_ops.operations import _ensure_unique_path, ensure_within_root
 
@@ -101,6 +101,7 @@ class TestSafeCopyFile:
             helper(source, tmp_path / "dest.txt")
 
         err = captured.value
+        assert isinstance(err, MissingSourceError)
         assert isinstance(err, FileNotFoundError)
         assert isinstance(err, FileOperationError)
         assert err.file_path == source
