@@ -485,11 +485,15 @@ async def _execute_processing_loop(
                             "Evaluation-log failure details for %s", f_path.name, exc_info=True
                         )
 
-                # Progress bookkeeping is also best-effort. A Rich failure or a
-                # bad tracker here must not escape the worker and cancel the
-                # sibling tasks still waiting in asyncio.gather.
+                # Progress bookkeeping is also best-effort. Keep the display
+                # update separate from task advancement so a Rich failure
+                # cannot stop the bar from advancing.
                 try:
                     status_display.update(res)
+                except Exception as e:
+                    logger.error("Failed to update status for %s: %s", f_path.name, e)
+                    logger.debug("Status update details for %s", f_path.name, exc_info=True)
+                try:
                     progress.advance(main_task)
                     if progress_tracker is not None:
                         progress_tracker["processed"] = status_display.processed

@@ -663,4 +663,27 @@ async def test_ui_failure_does_not_cancel_batch(tmp_path, caplog, failing_seam):
         )
 
     assert [result.success for result in results] == [True, True]
+    assert [result.name for result in results] == [file_path.name for file_path in files]
     assert "exploded" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_book_processor_uses_failure_factory(tmp_path):
+    """The processor's catch-all also builds its result through the factory."""
+    from renai.processors.book import BookProcessor
+
+    processor = BookProcessor(ocr_engine=MagicMock(), config=ProcessingConfig(mode="rename"))
+    target = tmp_path / "broken.pdf"
+
+    with (
+        patch("renai.processors.book.get_file_hash", side_effect=RuntimeError("boom")),
+        patch.object(ProcessingResult, "failure", wraps=ProcessingResult.failure) as mock_failure,
+    ):
+        result = await processor.process_file(target)
+
+    mock_failure.assert_called_once()
+    assert mock_failure.call_args.args[0] == "broken.pdf"
+    assert isinstance(mock_failure.call_args.args[1], RuntimeError)
+    assert result.success is False
+    assert result.name == "broken.pdf"
+    assert result.error == "boom"
