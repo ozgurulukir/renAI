@@ -60,6 +60,9 @@ def test_exception_structured_context():
     assert err.file_path == Path("/tmp/doc.pdf")
     assert err.provider == "openai"
     assert err.cause is cause
+    # cause= also feeds Python's exception-chaining protocol, so tracebacks
+    # render "... raised from" the original error.
+    assert err.__cause__ is cause
     assert err.missing_tool == "mutool"
 
     cfg_err = ConfigurationError("bad key", provider="openrouter", missing_api_key=True)

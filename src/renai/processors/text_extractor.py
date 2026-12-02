@@ -457,13 +457,27 @@ class TextExtractor:
         duplicate-detection guarantees of the rename path.
         """
         try:
-            target_path = safe_move_file(file_path, dest_dir / file_path.name)
+            # Root-boundary args make the ensure_within_root defense-in-depth
+            # hold for quarantine moves too, like every other mover in the
+            # pipeline (destinations derive from fallback_base_dir by
+            # construction; this pins the contract unconditionally).
+            target_path = safe_move_file(
+                file_path,
+                dest_dir / file_path.name,
+                root_dir=self.fallback_base_dir,
+                source_root=self.fallback_base_dir,
+            )
             if file_path.exists():
                 # safe_move_file skipped the transfer because an identical
                 # file is already quarantined there; move under a unique name
                 # so the source still ends up quarantined.
                 suffix = f"_{uuid.uuid4().hex[:COLLISION_SUFFIX_LENGTH]}{file_path.suffix}"
-                target_path = safe_move_file(file_path, dest_dir / f"{file_path.stem}{suffix}")
+                target_path = safe_move_file(
+                    file_path,
+                    dest_dir / f"{file_path.stem}{suffix}",
+                    root_dir=self.fallback_base_dir,
+                    source_root=self.fallback_base_dir,
+                )
             logger.debug(f"Moved {file_path.name} to {target_path.parent.name} directory")
         except Exception as e:
             logger.error(f"Failed to move {file_path.name} to {dest_dir}: {e}")

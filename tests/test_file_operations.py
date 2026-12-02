@@ -85,11 +85,11 @@ class TestSafeCopyFile:
         mock_record.assert_not_called()
 
     def test_safe_copy_file_missing_source(self, tmp_path):
-        """Test FileNotFoundError if source doesn't exist."""
+        """Missing source raises the module's FileOperationError contract type."""
         source = tmp_path / "nonexistent.txt"
         dest = tmp_path / "dest.txt"
 
-        with pytest.raises(FileNotFoundError, match="Source file .* does not exist"):
+        with pytest.raises(FileOperationError, match="Source file .* does not exist"):
             safe_copy_file(source, dest)
 
     def test_safe_copy_file_creates_dirs(self, tmp_path):
@@ -162,11 +162,11 @@ class TestSafeMoveFile:
     """Test safe_move_file function."""
 
     def test_move_nonexistent_file_raises_error(self, tmp_path):
-        """Test that moving a non-existent file raises FileNotFoundError."""
+        """Missing source raises the module's FileOperationError contract type."""
         source = tmp_path / "nonexistent.txt"
         dest = tmp_path / "dest.txt"
 
-        with pytest.raises(FileNotFoundError) as exc_info:
+        with pytest.raises(FileOperationError) as exc_info:
             safe_move_file(source, dest)
 
         assert "does not exist" in str(exc_info.value)

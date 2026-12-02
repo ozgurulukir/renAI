@@ -441,7 +441,10 @@ def _safe_transfer(
     When ``source_root`` is given, ``source_path`` is also validated against it.
     """
     if not source_path.exists():
-        raise FileNotFoundError(f"Source file {source_path} does not exist")
+        # Same contract as every other failure in this module: callers receive a
+        # RenAIError subclass, not a bare builtin, so the pipeline-wide error
+        # handling never treats a missing source as an unexpected crash.
+        raise FileOperationError(f"Source file {source_path} does not exist", file_path=source_path)
 
     if source_root is not None:
         ensure_within_root(source_path, source_root)
@@ -503,6 +506,9 @@ def safe_move_file(
     When ``root_dir`` is given, ``dest_path`` is validated against it before any
     filesystem work, so a traversal destination fails even in dry-run mode.
     When ``source_root`` is given, ``source_path`` is also validated against it.
+
+    Raises ``FileOperationError`` when the source is missing or a boundary check
+    fails, and re-raises the underlying transfer error on failure.
     """
     return _safe_transfer(
         source_path,
