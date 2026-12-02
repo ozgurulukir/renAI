@@ -276,6 +276,7 @@ $ renai process "C:/Photos" --rename-images --provider openrouter --model openai
 
 ```python
 from renai.cache.manager import (
+    Cache,               # Deep interface: read_text/write_text/read_metadata/write_metadata/clear
     CacheSource,         # Persisted provenance returned alongside a metadata hit
     MetadataCacheKey,    # Structured metadata key (file_hash, provider, model, mode, use_vision)
     TextCacheKey,        # Structured text key (file_hash, fallback, settings_fingerprint)
@@ -286,6 +287,8 @@ from renai.cache.manager import (
     write_text_cache,
 )
 ```
+
+`Cache(cache_root)` is the deep interface: SQLite connections, pruning, legacy-file fallback and corruption reset are private details, and instances rooted at different directories hold independent state. The module-level functions above are compatibility delegates that construct a `Cache` for the requested root; new library code should hold a `Cache` instance directly.
 
 `MetadataCacheKey.provider` / `.model` do not select or validate current rows; they exist so pre-provenance rows can still be found and validated. `CacheSource` carries `is_vision_doc`, `rule_signature`, `produced_by_provider`, and `produced_by_model`.
 
@@ -364,6 +367,7 @@ renai cache
 | 2026-11-14 | **v2.4.0**: Structured cache keys replaced path-based helpers; metadata keys became identity-free with producing-engine provenance validation |
 | 2026-11-26 | **#246**: Text keys carry the fallback mode and a fingerprint of text-affecting settings (`v2` grammar; old rows are natural misses). **#247**: Metadata rows carry a prompt/schema/app-version fingerprint and a signed global category list; `PRAGMA user_version` records the store schema. **#248**: `renai cache` resets a corrupt DB honestly, `VACUUM`s to reclaim space, derives the models.dev path from the cache root, and uses a short busy timeout. **#249**: Concurrent identical metadata requests share one underlying extraction call |
 | 2026-12-02 | **#324**: Documented the `text_cache_fingerprint_inputs()` requirement for custom OCR engines; added an end-to-end test proving OCR knobs reach the text-cache key |
+| 2026-12-02 | **#310**: Cache operations now live on a deep `Cache(cache_root)` object; the module-level functions delegate to it |
 
 ## Status
 

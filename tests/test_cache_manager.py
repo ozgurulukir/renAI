@@ -31,6 +31,7 @@ from pathlib import Path  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
 from renai.cache.manager import (  # noqa: E402
+    Cache,
     MetadataCacheKey,
     TextCacheKey,
     _encode_legacy_metadata_key,
@@ -967,3 +968,20 @@ def test_read_metadata_cache_corrupt_provenance_markers_warn_and_degrade(tmp_pat
         any(marker in r.message for r in caplog.records)
         for marker in ("_is_vision_doc", "_rule_sig", "_version_fp")
     )
+
+
+class TestCacheClass:
+    """The deep Cache interface can be constructed directly, without globals."""
+
+    def test_isolated_roots_do_not_share_entries_or_locks(self, tmp_path):
+        first = Cache(tmp_path / "a")
+        second = Cache(tmp_path / "b")
+        key = TextCacheKey(file_hash="shared-hash")
+
+        assert first.write_text(key, "only in a") is True
+        assert first.read_text(key) == "only in a"
+        assert second.read_text(key) is None
+        assert first._lock is not second._lock
+
+    def test_instances_for_same_root_share_one_lock(self, tmp_path):
+        assert Cache(tmp_path)._lock is Cache(tmp_path)._lock
