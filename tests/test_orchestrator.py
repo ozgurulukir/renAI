@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from contextlib import nullcontext
@@ -10,6 +11,7 @@ from rich.table import Table
 
 from renai.models import ProcessingResult
 from renai.models.schemas import ProcessingConfig
+from renai.processors.evaluation_log import EVAL_LOG_BATCH_SIZE, EvaluationLog
 from renai.processors.orchestrator import _run_benchmark_mode, run_evaluation_pipeline
 
 
@@ -41,6 +43,41 @@ class _FakeClock:
 
 
 @pytest.mark.asyncio
+async def test_run_pipeline_creates_fresh_eval_log_per_run(tmp_path):
+    """Concurrent/programmatic runs must not share a buffered evaluation log."""
+    import renai.processors.orchestrator as orch
+
+    processor = MagicMock()
+    processor.setup_move_folders = AsyncMock()
+    processor.process_file = AsyncMock(
+        return_value=ProcessingResult(success=True, name="a.pdf", original_name="a.pdf")
+    )
+    instances: list[MagicMock] = []
+
+    def make_log():
+        log = MagicMock()
+        log.flush = AsyncMock()
+        instances.append(log)
+        return log
+
+    config = ProcessingConfig(mode="rename", workers=1)
+    with (
+        patch.object(orch, "EvaluationLog", side_effect=make_log),
+        patch.object(
+            orch, "setup_engines", AsyncMock(return_value=(MagicMock(), MagicMock(), processor))
+        ),
+        patch.object(orch, "collect_files", return_value=[tmp_path / "a.pdf"]),
+        patch.object(orch, "console"),
+    ):
+        await orch.run_pipeline(tmp_path, provider="openai", config=config)
+        await orch.run_pipeline(tmp_path, provider="openai", config=config)
+
+    assert len(instances) == 2
+    assert instances[0] is not instances[1]
+    assert all(log.flush.await_count == 1 for log in instances)
+
+
+@pytest.mark.asyncio
 async def test_run_pipeline_headless_with_plain_processing_config(tmp_path):
     """run_pipeline must be callable headless with a plain ProcessingConfig.
 
@@ -67,7 +104,6 @@ async def test_run_pipeline_headless_with_plain_processing_config(tmp_path):
         ) as mock_setup,
         patch.object(orch, "collect_files", return_value=[test_file]),
         patch.object(orch, "console"),
-        patch.object(orch, "_flush_eval_log", new_callable=AsyncMock),
     ):
         results = await orch.run_pipeline(tmp_path, provider="openai", config=config)
 
@@ -121,7 +157,6 @@ async def test_process_loop_isolates_task_exception(tmp_path):
         # A real Console (not a MagicMock) keeps Rich's Progress timing math
         # working across multiple advance() calls.
         patch.object(orch, "console", Console(width=200)),
-        patch.object(orch, "_flush_eval_log", new_callable=AsyncMock),
         patch.object(ProcessingResult, "failure", wraps=ProcessingResult.failure) as mock_failure,
     ):
         results = await orch.run_pipeline(tmp_path, provider="openai", config=config)
@@ -143,7 +178,7 @@ async def test_process_loop_isolates_task_exception(tmp_path):
 @pytest.mark.asyncio
 async def test_process_loop_logs_task_exception(tmp_path, caplog):
     """A swallowed task crash is still logged at ERROR by the orchestrator
-    logger, matching the loop's other error paths (e.g. _flush_eval_log)."""
+    logger, matching the loop's other error paths (e.g. eval-log failures)."""
     import renai.processors.orchestrator as orch
 
     broken = tmp_path / "broken.pdf"
@@ -168,7 +203,6 @@ async def test_process_loop_logs_task_exception(tmp_path, caplog):
         ),
         patch.object(orch, "collect_files", return_value=[broken, healthy]),
         patch.object(orch, "console", Console(width=200)),
-        patch.object(orch, "_flush_eval_log", new_callable=AsyncMock),
     ):
         with caplog.at_level(logging.ERROR, logger="renai.processors.orchestrator"):
             results = await orch.run_pipeline(tmp_path, provider="openai", config=config)
@@ -373,7 +407,6 @@ async def test_run_pipeline_closes_engines_on_failure():
             side_effect=ExtractionError("boom"),
         ),
         patch.object(orch, "console"),
-        patch.object(orch, "_flush_eval_log", new_callable=AsyncMock),
         pytest.raises(ExtractionError),
     ):
         await orch.run_pipeline(Path("docs"), provider="openai")
@@ -450,105 +483,82 @@ def test_quarantine_contains_resolved_paths(tmp_path):
 
 
 class TestEvalLog:
-    """Tests for the batched evaluation-log buffer and its flush path."""
+    """EvaluationLog owns its buffer, lock, and flush — no module globals."""
 
-    @pytest.fixture(autouse=True)
-    def _reset_eval_log_state(self, tmp_path):
-        import renai.processors.orchestrator as orch
-
-        orch._eval_log_buffer.clear()
-        with patch.object(orch, "EVAL_LOG_FILE", tmp_path / "eval_log.jsonl"):
-            yield
-        orch._eval_log_buffer.clear()
+    @pytest.fixture
+    def log(self, tmp_path):
+        return EvaluationLog(log_file=tmp_path / "eval_log.jsonl")
 
     @pytest.mark.asyncio
-    async def test_log_evaluation_result_buffers_below_threshold(self):
+    async def test_log_buffers_below_threshold(self, log):
         """Entries accumulate in the buffer and only flush at the batch threshold."""
-        import renai.processors.orchestrator as orch
+        for i in range(EVAL_LOG_BATCH_SIZE - 1):
+            await log.log(Path(f"b{i}.pdf"), "prov", "model", {"t": i})
 
-        with patch.object(orch, "_flush_eval_log", new_callable=AsyncMock) as mock_flush:
-            for i in range(orch._EVAL_LOG_BATCH_SIZE - 1):
-                await orch.log_evaluation_result(Path(f"b{i}.pdf"), "prov", "model", {"t": i})
-
-        assert len(orch._eval_log_buffer) == orch._EVAL_LOG_BATCH_SIZE - 1
-        mock_flush.assert_not_awaited()
+        assert len(log.buffer) == EVAL_LOG_BATCH_SIZE - 1
+        assert not log.log_file.exists()
 
     @pytest.mark.asyncio
-    async def test_log_evaluation_result_flushes_at_threshold(self):
+    async def test_log_flushes_at_threshold(self, log):
         """Hitting the batch size triggers a flush that empties the buffer."""
-        import renai.processors.orchestrator as orch
-
-        for i in range(orch._EVAL_LOG_BATCH_SIZE + 3):
-            await orch.log_evaluation_result(Path(f"b{i}.pdf"), "prov", "model", {"t": i})
+        for i in range(EVAL_LOG_BATCH_SIZE + 3):
+            await log.log(Path(f"b{i}.pdf"), "prov", "model", {"t": i})
 
         # The threshold flush wrote 50 entries; the remaining 3 stay buffered for
         # the end-of-run flush.
-        assert len(orch._eval_log_buffer) == 3
-        log_file = orch.EVAL_LOG_FILE
-        lines = log_file.read_text(encoding="utf-8").splitlines()
-        assert len(lines) == orch._EVAL_LOG_BATCH_SIZE
+        assert len(log.buffer) == 3
+        lines = log.log_file.read_text(encoding="utf-8").splitlines()
+        assert len(lines) == EVAL_LOG_BATCH_SIZE
         assert json.loads(lines[0])["file"] == "b0.pdf"
 
     @pytest.mark.asyncio
-    async def test_flush_eval_log_writes_and_clears(self):
+    async def test_flush_writes_and_clears(self, log):
         """A manual flush writes every buffered entry as JSON lines."""
-        import renai.processors.orchestrator as orch
-
         for i in range(3):
-            await orch.log_evaluation_result(Path(f"f{i}.pdf"), "p", "m", {"title": f"t{i}"})
-        assert len(orch._eval_log_buffer) == 3
+            await log.log(Path(f"f{i}.pdf"), "p", "m", {"title": f"t{i}"})
+        assert len(log.buffer) == 3
 
-        await orch._flush_eval_log()
+        await log.flush()
 
-        log_file = orch.EVAL_LOG_FILE
-        lines = log_file.read_text(encoding="utf-8").splitlines()
+        lines = log.log_file.read_text(encoding="utf-8").splitlines()
         assert len(lines) == 3
-        first = json.loads(lines[0])
-        assert first == {
+        assert json.loads(lines[0]) == {
             "file": "f0.pdf",
             "provider": "p",
             "model": "m",
             "metadata": {"title": "t0"},
             "error": None,
         }
-        assert orch._eval_log_buffer == []
+        assert log.buffer == []
 
     @pytest.mark.asyncio
-    async def test_flush_eval_log_noop_when_empty(self):
+    async def test_flush_noop_when_empty(self, log):
         """Flushing an empty buffer writes nothing."""
-        import renai.processors.orchestrator as orch
-
-        log_file = orch.EVAL_LOG_FILE
-        await orch._flush_eval_log()
-        assert not log_file.exists()
+        await log.flush()
+        assert not log.log_file.exists()
 
     @pytest.mark.asyncio
-    async def test_flush_eval_log_failure_is_logged_and_does_not_raise(self, caplog):
+    async def test_flush_failure_is_logged_and_does_not_raise(self, log, caplog):
         """A write failure logs the error instead of raising into the pipeline."""
-        import renai.processors.orchestrator as orch
+        await log.log(Path("x.pdf"), "p", "m", {})
 
-        await orch.log_evaluation_result(Path("x.pdf"), "p", "m", {})
-
-        with caplog.at_level(logging.ERROR, logger="renai.processors.orchestrator"):
-            with patch.object(orch.Path, "open", side_effect=OSError("disk full")):
-                await orch._flush_eval_log()
+        with (
+            caplog.at_level(logging.ERROR, logger="renai.processors.evaluation_log"),
+            patch("renai.processors.evaluation_log.Path.open", side_effect=OSError("disk full")),
+        ):
+            await log.flush()
 
         assert "Failed to flush evaluation log" in caplog.text
 
     @pytest.mark.asyncio
-    async def test_concurrent_flushes_write_each_entry_exactly_once(self):
-        """Racing flushes must serialize on the eval-log lock: no duplicated or
-        stranded entries when a flush runs while the batched path is logging."""
-        import asyncio
-
-        import renai.processors.orchestrator as orch
-
+    async def test_concurrent_flushes_write_each_entry_exactly_once(self, log):
+        """Racing flushes serialize on the log's lock: no duplicate or stranded rows."""
         for i in range(5):
-            await orch.log_evaluation_result(Path(f"c{i}.pdf"), "p", "m", {"t": i})
+            await log.log(Path(f"c{i}.pdf"), "p", "m", {"t": i})
 
-        await asyncio.gather(orch._flush_eval_log(), orch._flush_eval_log())
+        await asyncio.gather(log.flush(), log.flush())
 
-        lines = orch.EVAL_LOG_FILE.read_text(encoding="utf-8").splitlines()
+        lines = log.log_file.read_text(encoding="utf-8").splitlines()
         assert len(lines) == 5
         assert [json.loads(line)["file"] for line in lines] == [
             "c0.pdf",
@@ -557,21 +567,13 @@ class TestEvalLog:
             "c3.pdf",
             "c4.pdf",
         ]
-        assert orch._eval_log_buffer == []
+        assert log.buffer == []
 
-    def test_eval_log_lock_rebinds_across_event_loops(self):
-        """Repeated asyncio.run calls must not reuse a lock bound to a dead loop.
-
-        The module-level lock is cached per loop; a library host that calls
-        run_pipeline multiple times (each with its own asyncio.run) would
-        otherwise raise "is bound to a different event loop" on contention.
-        """
-        import asyncio
-
-        import renai.processors.orchestrator as orch
+    def test_lock_rebinds_across_event_loops(self, log):
+        """Repeated asyncio.run calls must not reuse a lock bound to a dead loop."""
 
         async def capture():
-            return orch._get_eval_log_lock()
+            return log.lock()
 
         first = asyncio.run(capture())
         second = asyncio.run(capture())
@@ -687,3 +689,36 @@ async def test_book_processor_uses_failure_factory(tmp_path):
     assert result.success is False
     assert result.name == "broken.pdf"
     assert result.error == "boom"
+
+
+def test_distinct_eval_logs_for_same_file_share_a_lock(tmp_path):
+    """Concurrent pipeline runs must serialize writes to one evaluation log."""
+
+    async def capture():
+        first = EvaluationLog(log_file=tmp_path / "shared.jsonl")
+        second = EvaluationLog(log_file=tmp_path / "shared.jsonl")
+        return first.lock(), second.lock()
+
+    first_lock, second_lock = asyncio.run(capture())
+    assert first_lock is second_lock
+
+
+@pytest.mark.asyncio
+async def test_processing_loop_flushes_a_log_it_owns():
+    """A direct private-loop caller must not strand sub-batch rows."""
+    import renai.processors.orchestrator as orch
+
+    fake_log = MagicMock()
+    fake_log.flush = AsyncMock()
+    processor = MagicMock()
+
+    with (
+        patch.object(orch, "EvaluationLog", return_value=fake_log),
+        patch.object(orch, "Live"),
+        patch.object(orch, "console", Console(width=200)),
+    ):
+        await orch._execute_processing_loop(
+            processor, [], "openai", None, ProcessingConfig(mode="rename", workers=1)
+        )
+
+    fake_log.flush.assert_awaited_once()

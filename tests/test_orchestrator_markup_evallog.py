@@ -12,6 +12,7 @@ from rich.text import Text
 import renai.processors.orchestrator as orch
 from renai.models import ProcessingResult
 from renai.models.schemas import FallbackMode, ProcessingConfig
+from renai.processors.evaluation_log import EvaluationLog
 
 # ---------------------------------------------------------------------------
 # Markup safety: dynamic strings must render verbatim, never raise MarkupError
@@ -110,37 +111,35 @@ def test_status_display_activities_are_plain_text_renderables():
 @pytest.mark.asyncio
 async def test_log_evaluation_result_includes_error_field(tmp_path):
     """Entries carry an error field; failures can be logged with metadata=None."""
-    log_file = tmp_path / "eval.jsonl"
+    log = EvaluationLog(log_file=tmp_path / "eval.jsonl")
 
-    with patch.object(orch, "EVAL_LOG_FILE", str(log_file)):
-        await orch.log_evaluation_result(Path("a.pdf"), "prov", "model-1", {"title": "A"})
-        await orch.log_evaluation_result(
-            Path("b.pdf"), "prov", "model-1", None, error="[/oops] boom"
-        )
-        await orch._flush_eval_log()
+    await log.log(Path("a.pdf"), "prov", "model-1", {"title": "A"})
+    await log.log(Path("b.pdf"), "prov", "model-1", None, error="[/oops] boom")
+    await log.flush()
 
-    lines = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
+    lines = [json.loads(line) for line in log.log_file.read_text(encoding="utf-8").splitlines()]
     assert lines[0]["metadata"] == {"title": "A"}
     assert lines[0]["error"] is None
     assert lines[1]["metadata"] is None
     assert lines[1]["error"] == "[/oops] boom"
     # Buffer is empty after a successful flush.
-    assert orch._eval_log_buffer == []
+    assert log.buffer == []
 
 
 @pytest.mark.asyncio
-async def test_run_pipeline_clears_stale_buffer_and_flushes_in_finally():
-    """A stale entry from an earlier run must not leak; flush runs on interrupt."""
+async def test_run_pipeline_flushes_fresh_log_in_finally():
+    """Each run gets its own log, flushed in finally even on an interrupt."""
     processor = MagicMock()
     engine = MagicMock()
     engine.aclose = AsyncMock()
     processor.llm_engine = engine
     processor.visual_processor.llm_engine = None
     processor.setup_move_folders = AsyncMock()
-
-    orch._eval_log_buffer.append({"stale": True})
+    eval_log = MagicMock()
+    eval_log.flush = AsyncMock()
 
     with (
+        patch.object(orch, "EvaluationLog", return_value=eval_log),
         patch.object(
             orch,
             "setup_engines",
@@ -149,15 +148,13 @@ async def test_run_pipeline_clears_stale_buffer_and_flushes_in_finally():
         ),
         patch.object(orch, "collect_files", side_effect=KeyboardInterrupt),
         patch.object(orch, "console"),
-        patch.object(orch, "_flush_eval_log", new_callable=AsyncMock) as mock_flush,
         pytest.raises(KeyboardInterrupt),
     ):
         await orch.run_pipeline(Path("docs"), provider="openai")
 
-    # Buffer was cleared at run start (stale entry gone) and the flush ran in
-    # the finally block despite the interrupt.
-    assert orch._eval_log_buffer == []
-    mock_flush.assert_awaited_once()
+    # A fresh log is constructed per run, so no stale buffer can leak, and its
+    # flush still ran in the finally block despite the interrupt.
+    eval_log.flush.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -191,7 +188,7 @@ async def test_eval_log_records_failures_and_producing_model():
 
     with (
         patch.object(orch, "Live") as mock_live,
-        patch.object(orch, "log_evaluation_result", new_callable=AsyncMock) as mock_log,
+        patch.object(EvaluationLog, "log", new_callable=AsyncMock) as mock_log,
     ):
         results = await orch._execute_processing_loop(
             processor, [f1, f2], "text-prov", "text-model", config
@@ -214,3 +211,15 @@ async def test_eval_log_records_failures_and_producing_model():
     assert failure_call.args[2] == "text-model"
     assert failure_call.args[3] is None
     assert failure_call.kwargs.get("error") == "Extraction failed"
+
+
+@pytest.mark.asyncio
+async def test_log_evaluation_result_shim_writes_immediately(tmp_path):
+    """The deprecated module helper still writes a row without a later flush."""
+    target = tmp_path / "legacy_eval.jsonl"
+    with patch("renai.processors.evaluation_log.EVAL_LOG_FILE", target):
+        await orch.log_evaluation_result(Path("a.pdf"), "prov", "model", {"title": "A"})
+
+    lines = target.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0])["file"] == "a.pdf"
