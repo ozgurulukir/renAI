@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from renai.cache.manager import TextCacheKey
+from renai.engines.ocr import OCREngine
 from renai.processors.text_extractor import TextExtractor
 
 
@@ -62,3 +63,49 @@ class TestHashingOptimization:
             key = mock_read_cache.call_args[0][0]
             assert isinstance(key, TextCacheKey)
             assert key.file_hash == computed_hash
+
+
+class TestOCRKnobsReachTextCacheFingerprint:
+    """End-to-end guard against same-typed field swaps in ``text_extractor.py``.
+
+    The engine-side seam is covered in isolation elsewhere; this test drives a
+    real ``OCREngine`` through ``TextExtractor.extract()`` and inspects the key
+    actually handed to the cache read.
+    """
+
+    async def _fingerprint_for(self, tmp_path: Path, engine: OCREngine) -> str:
+        extractor = TextExtractor(ocr_engine=engine)
+        with (
+            patch(
+                "renai.processors.text_extractor.read_text_cache",
+                return_value="cached text",
+            ) as read_cache,
+            patch("renai.processors.text_extractor.write_text_cache"),
+        ):
+            text = await extractor.extract(tmp_path / "book.pdf", file_hash="fixed-hash")
+
+        assert text == "cached text"
+        key = read_cache.call_args[0][0]
+        assert isinstance(key, TextCacheKey)
+        assert key.file_hash == "fixed-hash"
+        return key.settings_fingerprint
+
+    @pytest.mark.asyncio
+    async def test_psm_change_changes_settings_fingerprint(self, tmp_path: Path) -> None:
+        first = await self._fingerprint_for(
+            tmp_path, OCREngine(use_mutool=False, silent=True, ocr_lang="eng", psm=3)
+        )
+        second = await self._fingerprint_for(
+            tmp_path, OCREngine(use_mutool=False, silent=True, ocr_lang="eng", psm=6)
+        )
+        assert first != second
+
+    @pytest.mark.asyncio
+    async def test_head_pages_change_changes_settings_fingerprint(self, tmp_path: Path) -> None:
+        first = await self._fingerprint_for(
+            tmp_path, OCREngine(use_mutool=False, silent=True, ocr_lang="eng", head_pages=5)
+        )
+        second = await self._fingerprint_for(
+            tmp_path, OCREngine(use_mutool=False, silent=True, ocr_lang="eng", head_pages=9)
+        )
+        assert first != second
