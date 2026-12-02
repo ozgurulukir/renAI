@@ -1027,7 +1027,30 @@ class TestResolveAllowedBucket:
 
 
 class TestConstantHelpers:
-    """Test constant helper functions in renai.config.constants."""
+    """Test constant helper functions re-exported from renai.config."""
+
+    def test_constants_module_has_no_settings_import(self):
+        """The settings -> constants edge must stay one-way (#312)."""
+        import ast
+
+        from renai.config import constants
+
+        tree = ast.parse(Path(constants.__file__).read_text(encoding="utf-8"))
+        settings_imports = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and "settings" in node.module:
+                settings_imports.add(node.module)
+            elif isinstance(node, ast.Import):
+                settings_imports.update(
+                    alias.name for alias in node.names if "settings" in alias.name
+                )
+        assert settings_imports == set()
+
+    def test_settings_backed_accessors_come_from_paths(self):
+        from renai.config import get_ocr_lang
+        from renai.config.paths import get_ocr_lang as paths_getter
+
+        assert get_ocr_lang is paths_getter
 
     def test_get_image_extensions(self):
         """Should return the exact set of supported image extensions."""

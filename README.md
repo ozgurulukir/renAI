@@ -140,7 +140,8 @@ src/renai/
 │   └── middleware.py        # Typed MetadataRequest & single-flight cache decorator
 ├── config/
 │   ├── settings.py          # AppSettings & ProviderSettings (pydantic-settings)
-│   ├── constants.py         # platformdirs paths, default categories, helpers
+│   ├── constants.py         # Pure platformdirs paths, default categories, TOML defaults
+│   ├── paths.py             # Settings-backed accessors (kept out of constants to break the cycle)
 │   ├── providers.py         # API key precedence, categories & eval_models loaders
 │   ├── folder_rules.py      # Per-folder category/template rules & signatures
 │   ├── directories.py       # Secure app directory initialization

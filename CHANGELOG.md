@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The `undo-last` command is now hidden from `--help` (it remains a working backward-compatibility alias for `undo`, which keeps its description).
+- **Config import cycle (#312)**: settings-backed accessors moved from `config/constants.py` to `config/paths.py`. `constants.py` now has no settings import (direct or deferred), so `settings -> constants` is a one-way dependency. Existing `renai.config` re-exports are unchanged.
 
 ### Fixed
 
