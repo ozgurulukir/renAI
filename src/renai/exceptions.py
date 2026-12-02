@@ -69,6 +69,15 @@ class FileOperationError(RenAIError):
     """Raised when file move or copy operations fail."""
 
 
+class MissingSourceError(FileOperationError, FileNotFoundError):
+    """Raised when a file operation's source does not exist.
+
+    Also inherits ``FileNotFoundError`` (and therefore ``OSError``) so callers
+    written against the original builtin contract keep working, while the
+    pipeline can still catch every failure through ``RenAIError``.
+    """
+
+
 class LLMError(RenAIError):
     """Raised when LLM API calls fail."""
 

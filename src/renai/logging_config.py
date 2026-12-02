@@ -186,8 +186,12 @@ def _analyze_exception(exc_value: BaseException) -> tuple[str, str]:
     elif isinstance(exc_value, (OCRError, ExtractionError)) and exc_value.missing_tool:
         result = (err.TOOL_MISSING_WHY, err.TOOL_MISSING_HOW)
     elif isinstance(exc_value, FileNotFoundError):
+        # ``MissingSourceError`` is both a ``FileOperationError`` and a
+        # ``FileNotFoundError`` but stores the path in ``file_path``, not in
+        # ``OSError.filename``.
+        location = getattr(exc_value, "file_path", None) or exc_value.filename or exc_str
         result = (
-            err.FILE_NOT_FOUND_WHY.format(exc_value.filename or exc_str),
+            err.FILE_NOT_FOUND_WHY.format(location),
             err.FILE_NOT_FOUND_HOW,
         )
     elif isinstance(exc_value, FileOperationError) and "does not exist" in exc_str:
