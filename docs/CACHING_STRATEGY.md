@@ -48,9 +48,12 @@ The text cache key is generated using:
 `TextExtractor` does not reach into OCR engine internals. With caching enabled it calls
 `text_cache_fingerprint_inputs()` on the engine and folds the returned `OCRFingerprintInputs`
 snapshot into `settings_fingerprint`. **Custom OCR engine implementations must provide this
-method** (returning an object with the same nine fields) whenever text caching is enabled;
-otherwise extraction fails before any cache lookup. Pass `use_cache=False` to bypass both the
-seam and the cache entirely, which is what benchmark mode does when timing raw extraction.
+method** whenever text caching is enabled; otherwise extraction fails before any cache lookup.
+The returned object must expose the same fields as `renai.engines.ocr.OCRFingerprintInputs`:
+`ocr_lang`, `ocr_dpi`, `ocr_psm`, `ocr_enhanced`, `use_mutool`, `ocr_head_pages`,
+`ocr_tail_pages`, `subprocess_timeout`, and `mutool_path`. Pass `use_cache=False` to bypass
+both the seam and the cache entirely, which is what benchmark mode does when timing raw
+extraction.
 
 ### Metadata Cache Key
 

@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from renai.cache.manager import TextCacheKey
+from renai.cache.manager import TextCacheKey, text_settings_fingerprint
 from renai.engines.ocr import OCREngine
 from renai.processors.text_extractor import TextExtractor
 
@@ -88,6 +88,29 @@ class TestOCRKnobsReachTextCacheFingerprint:
         key = read_cache.call_args[0][0]
         assert isinstance(key, TextCacheKey)
         assert key.file_hash == "fixed-hash"
+
+        # Recompute the fingerprint with the intended field mapping. Merely
+        # comparing two different engines cannot detect a swap of two
+        # same-typed knobs (e.g. ``ocr_psm`` and ``ocr_head_pages``), because
+        # a permutation still changes the digest between the two runs.
+        ocr = engine.text_cache_fingerprint_inputs()
+        expected = text_settings_fingerprint(
+            text_length=extractor.target_length,
+            extraction_mode=extractor.text_extraction_mode,
+            head_ratio=extractor.head_ratio,
+            extraction_pages=extractor.extraction_pages,
+            extractor=extractor.extractor_name,
+            ocr_lang=ocr.ocr_lang,
+            ocr_dpi=ocr.ocr_dpi,
+            ocr_psm=ocr.ocr_psm,
+            ocr_enhanced=ocr.ocr_enhanced,
+            use_mutool=ocr.use_mutool,
+            ocr_head_pages=ocr.ocr_head_pages,
+            ocr_tail_pages=ocr.ocr_tail_pages,
+            subprocess_timeout=ocr.subprocess_timeout,
+            mutool_path=ocr.mutool_path,
+        )
+        assert key.settings_fingerprint == expected
         return key.settings_fingerprint
 
     @pytest.mark.asyncio
