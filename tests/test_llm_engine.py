@@ -838,3 +838,12 @@ class TestRefinementSafety:
     def test_refinement_prompt_forbids_fabrication(self, llm_engine):
         system_role = llm_engine._get_system_role("refinement", BookMetadata)
         assert "NEVER invent" in system_role
+
+
+def test_reassigned_categories_reach_validator(llm_engine):
+    """Prompts and validation must read the same live category allowlists."""
+    llm_engine.allowed_categories = {"en": ["History"]}
+    llm_engine.image_categories = {"en": ["Landscape"]}
+
+    assert llm_engine._validator.allowed_categories == {"en": ["History"]}
+    assert llm_engine._validator.image_categories == {"en": ["Landscape"]}

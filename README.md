@@ -147,7 +147,11 @@ src/renai/
 │   ├── directories.py       # Secure app directory initialization
 │   └── *.default.toml       # Factory default configuration files
 ├── engines/
-│   ├── llm.py               # Async OpenAI-compatible LLM client & two-pass refinement
+│   ├── llm.py               # Two-pass extraction/refinement facade
+│   ├── llm_transport.py     # HTTP client, rate limiting, retry/backoff classification
+│   ├── prompts.py           # Prompt composition & closing-tag neutralisation
+│   ├── json_repair.py       # Pure JSON cleanup/parse helpers
+│   ├── metadata_validator.py # Schema/category validation & fallback selection
 │   ├── ocr.py               # Tesseract + OpenCV preprocessing engine
 │   └── render.py            # PageRenderer seam (mutool & PyMuPDF backends)
 ├── extractors/              # PDF backends (pymupdf, pdfplumber, pypdf, pypdfium2)
