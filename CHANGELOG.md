@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.6.0] - 2026-12-02
 
 ### Changed
 
@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `RenAIError(cause=...)` sets `__cause__` so tracebacks chain; missing-source failures in file operations raise `FileOperationError` instead of a bare `FileNotFoundError`; quarantine moves pass root-boundary arguments like every other mover.
 - A `TESSERACT_PATH` override pointing at a directory is rejected with a startup warning instead of breaking OCR at first call; OCR pipeline failures pair the error line with a DEBUG traceback.
 - The evaluation-log flush serializes on its lock so racing flushes cannot double-write or strand entries; the benchmark sample count travels through `ProcessingConfig` instead of a call-time settings read.
+
+### Chores & Docs
+
+- Bumped `numpy` (2.4.4 → 2.5.5), `pydantic-settings` (2.14.2 → 2.16.3), `pdfplumber` (0.11.9 → 0.11.11), `platformdirs` (4.9.4 → 4.14.8), and `openai` (3.58.0 → 3.59.0).
+- Restructured `docs/` along Diátaxis lines, streamlined `AGENTS.md`, and documented the file-operations exception contract in `docs/file-operations-api.md`.
+- Replaced wall-clock timing assertions in the cache, rate-limiter, and orchestrator suites with deterministic no-wait checks.
 
 ## [2.5.0] - 2026-11-28
 

@@ -3,7 +3,7 @@
 [![CI](https://github.com/ozgurulukir/renAI/actions/workflows/ci.yml/badge.svg)](https://github.com/ozgurulukir/renAI/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.5.0-cyan.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.6.0-cyan.svg)](CHANGELOG.md)
 
 ## About
 
