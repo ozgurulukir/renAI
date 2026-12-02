@@ -102,7 +102,9 @@ def test_summary_dry_run_table_renders_message_keys():
         orch._print_final_summary(results, is_dry_run=True)
         exported = patched.export_text()
 
-    plain = lambda s: re.sub(r"\[/?[a-z ]+\]", "", s)  # noqa: E731
+    def plain(text: str) -> str:
+        return re.sub(r"\[/?[a-z ]+\]", "", text)
+
     assert plain(orch_msg.Summary.DRY_RUN_TABLE_TITLE) in exported
     assert orch_msg.Summary.DRY_RUN_COL_ORIGINAL in exported
     assert orch_msg.Summary.DRY_RUN_COL_TARGET in exported
@@ -111,6 +113,8 @@ def test_summary_dry_run_table_renders_message_keys():
     assert orch_msg.Summary.STATUS_READY in exported
     assert orch_msg.Summary.VALUE_SKIPPED in exported
     assert orch_msg.Summary.STATUS_FAILED_WORD in exported
+    assert orch_msg.Summary.VALUE_UNKNOWN in exported
+    assert orch_msg.Summary.VALUE_NO_CATEGORY in exported
 
 
 def test_summary_failure_table_truncates_long_error():

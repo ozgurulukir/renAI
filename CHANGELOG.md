@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Consolidate the duplicated 50 MiB file-size caps into `config.constants` (`MAX_VISION_IMAGE_BYTES`, `MAX_OFFICE_BYTES`) so docs and behavior cannot diverge.
 - Deduplicate the corrupt-provenance validation in the metadata cache into a shared `_pop_typed` helper with consistent warnings.
 - A worker task crashing outside `BookProcessor`'s own catch-all no longer abandons sibling files: the loop records a failure for the crashing file (same shape as the catch-all) and the summary still renders; the blocking directory walk moves off the event loop.
-- Text-extraction retry warnings and exhausted-retry errors now name the file being processed instead of a generic `document`, matching the vision path.
+- LLM text-path retry warnings and exhausted-retry errors now name the file being processed instead of a generic `document`, matching the vision path.
 - The pre-run vision warning checks the vision model that will actually run vision instead of the text model.
 - `RenAIError(cause=...)` sets `__cause__` so tracebacks chain; missing-source failures in file operations raise `FileOperationError` instead of a bare `FileNotFoundError`; quarantine moves pass root-boundary arguments like every other mover.
 - A `TESSERACT_PATH` override pointing at a directory is rejected with a startup warning instead of breaking OCR at first call; OCR pipeline failures pair the error line with a DEBUG traceback.
