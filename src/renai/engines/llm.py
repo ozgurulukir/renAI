@@ -474,7 +474,9 @@ class LLMEngine:
             if not initial_model:
                 return None
 
-            return await self._maybe_refine(initial_model, allowed_categories)
+            return await self._maybe_refine(
+                initial_model, allowed_categories, context_name=image_path.name
+            )
         except Exception as e:
             logger.error(f"Vision book extraction failed for {image_path.name}: {e}")
             return None

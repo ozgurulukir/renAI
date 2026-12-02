@@ -394,6 +394,39 @@ class TestRefinementCostGate:
         await llm_engine.get_book_metadata("text")
         assert llm_engine.client.chat.completions.create.await_count == 2
 
+    @pytest.mark.asyncio
+    async def test_refinement_retry_warnings_carry_context_name(self, llm_engine, caplog):
+        """context_name is threaded through the refinement pass, not just the
+        initial extraction, so editor-pass retries stay attributable too."""
+        import logging as _logging
+
+        import httpx
+        from openai import RateLimitError
+
+        rate_limit_err = RateLimitError(
+            "Rate limit exceeded",
+            response=httpx.Response(429, request=httpx.Request("POST", "https://api.openai.com")),
+            body=None,
+        )
+        llm_engine.client.chat.completions.create = AsyncMock(
+            side_effect=[
+                self._mock_book_response(),
+                rate_limit_err,
+                self._mock_book_response(title="Refined Title"),
+            ]
+        )
+        llm_engine.call_policy = replace(llm_engine.call_policy, refine_mode="always")
+
+        with (
+            patch("asyncio.sleep", new_callable=AsyncMock),
+            caplog.at_level(_logging.WARNING, logger="renai.engines.llm"),
+        ):
+            result = await llm_engine.get_book_metadata("text", context_name="refined.pdf")
+
+        assert result is not None
+        assert result.title == "Refined Title"
+        assert "refined.pdf" in caplog.text
+
 
 class TestBroadenedBackoff:
     @staticmethod
