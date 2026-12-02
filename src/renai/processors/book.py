@@ -348,12 +348,7 @@ class BookProcessor:
             # would flood the terminal. Full traceback only at DEBUG level.
             logger.error("Failed to process %s: %s", file_path.name, e)
             logger.debug("Failure details for %s", file_path.name, exc_info=True)
-            return ProcessingResult(
-                success=False,
-                name=file_path.name,
-                original_name=file_path.name,
-                error=str(e),
-            )
+            return ProcessingResult.failure(file_path.name, e)
 
     async def _extract_document_metadata(
         self,

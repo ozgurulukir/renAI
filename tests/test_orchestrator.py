@@ -1,5 +1,6 @@
 import json
 import logging
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -10,6 +11,13 @@ from rich.table import Table
 from renai.models import ProcessingResult
 from renai.models.schemas import ProcessingConfig
 from renai.processors.orchestrator import _run_benchmark_mode, run_evaluation_pipeline
+
+
+class _ExplodingTracker(dict):
+    """Progress tracker that rejects updates, to exercise the worker's last line."""
+
+    def __setitem__(self, key, value):
+        raise RuntimeError("tracker exploded")
 
 
 class _FakeClock:
@@ -65,9 +73,13 @@ async def test_run_pipeline_headless_with_plain_processing_config(tmp_path):
 
     assert len(results) == 1 and results[0].success
     # The caller's config object is used verbatim — no settings repopulation.
-    assert mock_setup.call_args.args[2] is config
+    setup_call = mock_setup.call_args
+    assert setup_call is not None
+    assert setup_call.args[2] is config
     # BookProcessor gets only the file path; behavior comes from its config.
-    assert processor.process_file.await_args.args == (test_file,)
+    await_call = processor.process_file.await_args
+    assert await_call is not None
+    assert await_call.args == (test_file,)
     processor.setup_move_folders.assert_awaited_once_with(tmp_path)
 
 
@@ -110,9 +122,15 @@ async def test_process_loop_isolates_task_exception(tmp_path):
         # working across multiple advance() calls.
         patch.object(orch, "console", Console(width=200)),
         patch.object(orch, "_flush_eval_log", new_callable=AsyncMock),
+        patch.object(ProcessingResult, "failure", wraps=ProcessingResult.failure) as mock_failure,
     ):
         results = await orch.run_pipeline(tmp_path, provider="openai", config=config)
 
+    # Both catch-all paths build failures through the shared factory.
+    mock_failure.assert_called_once()
+    assert mock_failure.call_args is not None
+    assert mock_failure.call_args.args[0] == "broken.pdf"
+    assert isinstance(mock_failure.call_args.args[1], RuntimeError)
     assert len(results) == 2
     by_name = {r.name: r for r in results}
     failed = by_name["broken.pdf"]
@@ -581,3 +599,91 @@ async def test_benchmark_sample_count_comes_from_config_not_settings():
     assert mock_bench.call_args.kwargs["sample_count"] == 4
     # The call-time settings read is gone from the pipeline module entirely.
     assert not hasattr(orch, "app_settings")
+
+
+def test_processing_result_failure_factory():
+    """The factory is the single source of truth for the catch-all failure shape."""
+    result = ProcessingResult.failure("a.pdf", RuntimeError("boom"))
+    assert result == ProcessingResult(
+        success=False, name="a.pdf", original_name="a.pdf", error="boom"
+    )
+    assert ProcessingResult.failure("b.pdf", "text error").error == "text error"
+
+
+@pytest.mark.parametrize("failing_seam", ["status", "progress", "tracker"])
+@pytest.mark.asyncio
+async def test_ui_failure_does_not_cancel_batch(tmp_path, caplog, failing_seam):
+    """A display/progress failure for one file is logged; siblings still finish.
+
+    The worker's result is preserved even when only its bookkeeping fails, so
+    the file does not spuriously appear as a failure in the final summary.
+    """
+    import renai.processors.orchestrator as orch
+
+    files = [tmp_path / f"{i}.pdf" for i in range(2)]
+    for file_path in files:
+        file_path.write_text("content")
+
+    processor = MagicMock()
+    processor.process_file = AsyncMock(
+        side_effect=[
+            ProcessingResult(success=True, name=f.name, original_name=f.name) for f in files
+        ]
+    )
+
+    status_patch = nullcontext()
+    if failing_seam == "status":
+        display = MagicMock()
+        display.update.side_effect = RuntimeError("status exploded")
+        status_patch = patch.object(orch, "StatusDisplay", return_value=display)
+
+    progress_patch = nullcontext()
+    if failing_seam == "progress":
+        fake_progress = MagicMock()
+        fake_progress.add_task.return_value = "main"
+        fake_progress.advance.side_effect = RuntimeError("progress exploded")
+        progress_patch = patch.object(orch, "Progress", return_value=fake_progress)
+
+    tracker = _ExplodingTracker() if failing_seam == "tracker" else None
+
+    with (
+        patch.object(orch, "Live"),
+        patch.object(orch, "console", Console(width=200)),
+        status_patch,
+        progress_patch,
+        caplog.at_level(logging.ERROR, logger="renai.processors.orchestrator"),
+    ):
+        results = await orch._execute_processing_loop(
+            processor,
+            files,
+            "openai",
+            None,
+            ProcessingConfig(mode="rename", workers=1),
+            progress_tracker=tracker,
+        )
+
+    assert [result.success for result in results] == [True, True]
+    assert [result.name for result in results] == [file_path.name for file_path in files]
+    assert "exploded" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_book_processor_uses_failure_factory(tmp_path):
+    """The processor's catch-all also builds its result through the factory."""
+    from renai.processors.book import BookProcessor
+
+    processor = BookProcessor(ocr_engine=MagicMock(), config=ProcessingConfig(mode="rename"))
+    target = tmp_path / "broken.pdf"
+
+    with (
+        patch("renai.processors.book.get_file_hash", side_effect=RuntimeError("boom")),
+        patch.object(ProcessingResult, "failure", wraps=ProcessingResult.failure) as mock_failure,
+    ):
+        result = await processor.process_file(target)
+
+    mock_failure.assert_called_once()
+    assert mock_failure.call_args.args[0] == "broken.pdf"
+    assert isinstance(mock_failure.call_args.args[1], RuntimeError)
+    assert result.success is False
+    assert result.name == "broken.pdf"
+    assert result.error == "boom"
