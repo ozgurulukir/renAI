@@ -378,7 +378,7 @@ class BookProcessor:
 
         if self.llm_engine and text and text.strip():
             metadata = await self.llm_engine.get_book_metadata(
-                text, allowed_categories=doc_categories
+                text, allowed_categories=doc_categories, context_name=file_path.name
             )
             if metadata:
                 return metadata, False
