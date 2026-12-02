@@ -86,11 +86,9 @@ class FileOrganizer:
 
             if file_path.resolve() == target_dest.resolve():
                 logger.debug(f"Skipping (Already organized/renamed): {file_path.name}")
-                m_data = (
-                    metadata.model_dump()
-                    if hasattr(metadata, "model_dump")
-                    else cast("dict", metadata)
-                )
+                # The signature admits validated models only; the duck-typing
+                # branch below was unreachable defensiveness, not type safety.
+                m_data = metadata.model_dump()
                 return ProcessingResult(
                     success=True,
                     metadata=m_data,
@@ -128,9 +126,7 @@ class FileOrganizer:
                     final_path = await asyncio.to_thread(_do_transfer)
 
             logger.debug(f"SUCCESS ({mode}): {file_path.name} -> {final_path.name}")
-            m_data = (
-                metadata.model_dump() if hasattr(metadata, "model_dump") else cast("dict", metadata)
-            )
+            m_data = metadata.model_dump()
             return ProcessingResult(
                 success=True,
                 metadata=m_data,

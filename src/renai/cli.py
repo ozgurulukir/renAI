@@ -144,11 +144,12 @@ def handle_clear_cache() -> None:
 def display_warnings(
     mode: str,
     recursive: bool,
-    provider: str | None = None,
-    model: str | None = None,
     fallback_mode: FallbackMode | None = None,
     rename_images: bool = False,
     dry_run: bool = False,
+    *,
+    vision_provider: str | None = None,
+    vision_model: str | None = None,
 ) -> None:
     """Display contextual warnings to the user before processing."""
     if not app_settings.show_warnings or dry_run:
@@ -156,8 +157,6 @@ def display_warnings(
 
     from rich.panel import Panel
     from rich.table import Table
-
-    from renai.config import get_effective_model
 
     has_warnings = False
     table = Table.grid(padding=(0, 1))
@@ -173,16 +172,23 @@ def display_warnings(
         table.add_row(msg.Warn.BADGE_RECURSIVE, msg.Warn.DESC_RECURSIVE)
         has_warnings = True
 
-    effective_model = model or (get_effective_model(provider) if provider else None)
-    is_vision_needed = fallback_mode == FallbackMode.VISION or rename_images
-    if is_vision_needed and effective_model:
-        vision_ok = _vision_support_for(effective_model)
-        if vision_ok is False:
-            table.add_row(
-                msg.Warn.BADGE_VISION,
-                msg.Warn.desc_vision(effective_model),
-            )
-            has_warnings = True
+    # Vision work is done by the vision model, not the text model: the guard
+    # above already aborts on an unsupported vision model, so this row only
+    # warns when the catalog lookup failed at guard time — and it must name
+    # the model that will actually run vision, including CLI overrides.
+    if fallback_mode == FallbackMode.VISION or rename_images:
+        from renai.config import get_effective_vision_model, get_effective_vision_provider
+
+        eff_v_provider = vision_provider or get_effective_vision_provider()
+        effective_vision_model = vision_model or get_effective_vision_model(eff_v_provider)
+        if effective_vision_model:
+            vision_ok = _vision_support_for(effective_vision_model)
+            if vision_ok is False:
+                table.add_row(
+                    msg.Warn.BADGE_VISION,
+                    msg.Warn.desc_vision(effective_vision_model),
+                )
+                has_warnings = True
 
     if not has_warnings:
         return
@@ -611,11 +617,11 @@ def process_cmd(
     display_warnings(
         mode,
         resolved_recursive,
-        resolved_provider,
-        resolved_model,
         final_fallback,
         resolved_rename_images,
         dry_run=dry_run,
+        vision_provider=resolved_vision_provider,
+        vision_model=resolved_vision_model,
     )
     _run_process_pipeline(config, root_dir, resolved_provider, resolved_model)
 

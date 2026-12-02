@@ -16,7 +16,8 @@ API Keys (provider-specific):
 """
 
 import logging
-from typing import Literal
+from collections.abc import Iterable
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 from pydantic_settings import (
@@ -282,7 +283,7 @@ class ProviderSettings(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="", extra="allow")
 
-    def __repr_args__(self):  # type: ignore[no-untyped-def]
+    def __repr_args__(self) -> Iterable[tuple[str | None, Any]]:
         """Exclude any ``*_api_key`` fields (including dynamic extra fields) from repr."""
         return [
             (key, value)

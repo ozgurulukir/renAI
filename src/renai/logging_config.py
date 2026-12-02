@@ -273,16 +273,3 @@ def handle_unhandled_exception(exc_type, exc_value, exc_traceback):
 def install_excepthook() -> None:
     """Install the CLI unhandled-exception hook on ``sys.excepthook``."""
     sys.excepthook = handle_unhandled_exception
-
-
-if __name__ == "__main__":
-    logger = logging.getLogger(__name__)
-
-    logger.debug("Debug message")
-    logger.info("Info message: %s", "test.pdf")
-    logger.warning("Warning message")
-    logger.error("Error message: %s", "Something went wrong")
-
-    print("\n--- JSON Output Test ---", file=sys.stderr)
-    configure_logging(json_output=True)
-    logging.getLogger("test").info("JSON message")

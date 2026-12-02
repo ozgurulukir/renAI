@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import typer
 
-from renai.cli import process_cmd
+from renai.cli import display_warnings, process_cmd
 from renai.models.schemas import FallbackMode
 
 
@@ -48,6 +48,8 @@ def test_process_cmd_success(tmp_path):
         patch("renai.cli._print_process_header") as mock_header,
         patch("renai.utils.models_dev.is_vision_supported", return_value=True),
         patch("renai.config.get_effective_vision_model", return_value="gpt-4"),
+        patch("renai.cli.app_settings.vision_provider", None),
+        patch("renai.cli.app_settings.vision_model", None),
     ):
         process_cmd(
             directory=str(tmp_path),
@@ -74,8 +76,16 @@ def test_process_cmd_success(tmp_path):
         )
 
         assert mock_header.call_count == 1
+        # display_warnings takes the pipeline-behavior flags plus the resolved
+        # vision provider/model so its warning names the model that will run.
         mock_warnings.assert_called_once_with(
-            "rename", True, "openai", "gpt-4", FallbackMode.OCR, True, dry_run=False
+            "rename",
+            True,
+            FallbackMode.OCR,
+            True,
+            dry_run=False,
+            vision_provider=None,
+            vision_model=None,
         )
         assert mock_run_pipeline.call_count == 1
 
@@ -95,6 +105,26 @@ def test_process_cmd_success(tmp_path):
         assert config.rename_images is True
         assert config.add_exif_date is True
         assert config.vision_max_pages == 4
+
+
+def test_display_warnings_uses_resolved_vision_override():
+    """The vision warning must validate the model that will actually run,
+    including --vision-model / --vision-provider overrides."""
+    with (
+        patch("renai.cli.app_settings.show_warnings", True),
+        patch("renai.cli._vision_support_for", return_value=False) as mock_support,
+        patch("renai.cli.console.print"),
+        patch("sys.stdin.isatty", return_value=False),
+    ):
+        display_warnings(
+            "rename",
+            False,
+            FallbackMode.VISION,
+            vision_provider="custom",
+            vision_model="custom-vision-model",
+        )
+
+    mock_support.assert_called_once_with("custom-vision-model")
 
 
 def test_process_cmd_keyboard_interrupt(tmp_path):

@@ -158,8 +158,12 @@ def _cache_is_fresh() -> bool:
 
 def _get_raw_catalog(force_refresh: bool = False) -> dict:
     """Fetch raw catalog from cache or remote endpoint."""
-    with contextlib.suppress(Exception):
+    try:
         CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    except Exception as e:
+        # In-memory degrade stays correct without the cache dir; DEBUG keeps a
+        # persistently failing write diagnosable without noisy stderr output.
+        logger.debug("Could not create models.dev cache directory: %s", e)
 
     if force_refresh or not _cache_is_fresh():
         # ``force_refresh`` bypasses the memoized read entirely (used only for an
@@ -177,8 +181,11 @@ def _get_raw_catalog(force_refresh: bool = False) -> dict:
     # Try fetching catalog.json first
     data = _fetch_catalog_json()
     if data and (data.get("models") or data.get("providers")):
-        with contextlib.suppress(Exception), CACHE_FILE.open("w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
+        try:
+            with CACHE_FILE.open("w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+        except Exception as e:
+            logger.debug("Could not write models.dev catalog cache: %s", e)
         _load_cached_catalog_parsed.cache_clear()
         return data
 
@@ -186,8 +193,11 @@ def _get_raw_catalog(force_refresh: bool = False) -> dict:
     models_data = _fetch_models_json()
     if models_data:
         data = {"models": models_data, "providers": {}}
-        with contextlib.suppress(Exception), CACHE_FILE.open("w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
+        try:
+            with CACHE_FILE.open("w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+        except Exception as e:
+            logger.debug("Could not write models.dev catalog cache: %s", e)
         _load_cached_catalog_parsed.cache_clear()
         return data
 
