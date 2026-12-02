@@ -187,6 +187,7 @@ class TextExtractor:
             # they must never share a row. The settings fingerprint covers every
             # knob that changes the produced text (length, mode, head ratio,
             # pages, extractor backend, OCR language/DPI/PSM).
+            ocr = self.ocr_engine.text_cache_fingerprint_inputs()
             cache_key = TextCacheKey(
                 file_hash=file_hash,
                 fallback=fallback.value,
@@ -196,15 +197,17 @@ class TextExtractor:
                     head_ratio=self.head_ratio,
                     extraction_pages=self.extraction_pages,
                     extractor=self.extractor_name,
-                    ocr_lang=self.ocr_engine.ocr_lang or "",
-                    ocr_dpi=int(self.ocr_engine.cfg.get("dpi", 0)),
-                    ocr_psm=self.ocr_engine.psm,
-                    ocr_enhanced=self.ocr_engine.enhanced,
-                    use_mutool=self.ocr_engine.use_mutool,
-                    ocr_head_pages=getattr(self.ocr_engine, "head_pages", 0),
-                    ocr_tail_pages=getattr(self.ocr_engine, "tail_pages", 0),
-                    subprocess_timeout=getattr(self.ocr_engine, "subprocess_timeout", 0),
-                    mutool_path=str(getattr(self.ocr_engine, "mutool_path", "") or ""),
+                    # Engine-owned OCR knobs arrive through one explicit seam;
+                    # explicit kwargs keep any future field drift a type error.
+                    ocr_lang=ocr.ocr_lang,
+                    ocr_dpi=ocr.ocr_dpi,
+                    ocr_psm=ocr.ocr_psm,
+                    ocr_enhanced=ocr.ocr_enhanced,
+                    use_mutool=ocr.use_mutool,
+                    ocr_head_pages=ocr.ocr_head_pages,
+                    ocr_tail_pages=ocr.ocr_tail_pages,
+                    subprocess_timeout=ocr.subprocess_timeout,
+                    mutool_path=ocr.mutool_path,
                 ),
             )
 

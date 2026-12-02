@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import threading
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -73,6 +74,26 @@ TESSERACT_OEM = 3
 # remainder is spent on tail pages so ISBN/colophon pages are OCR'd even when
 # the head pages are dense (mirrors text extraction's default head_ratio).
 OCR_HEAD_CHARS_RATIO = 0.7
+
+
+@dataclass(frozen=True)
+class OCRFingerprintInputs:
+    """OCR knobs that change the text OCR produces.
+
+    Snapshot returned by :meth:`OCREngine.text_cache_fingerprint_inputs` so the
+    text extractor can build its cache fingerprint from engine-owned values
+    without reaching into engine internals.
+    """
+
+    ocr_lang: str
+    ocr_dpi: int
+    ocr_psm: int
+    ocr_enhanced: bool
+    use_mutool: bool
+    ocr_head_pages: int
+    ocr_tail_pages: int
+    subprocess_timeout: int
+    mutool_path: str
 
 
 class OCREngine:
@@ -159,6 +180,26 @@ class OCREngine:
                 logger.debug(f"OCR Engine initialized in MINIMAL mode ({dpi} DPI)")
 
         self.MAX_DIMENSION = OCR_MAX_DIMENSION
+
+    def text_cache_fingerprint_inputs(self) -> OCRFingerprintInputs:
+        """Snapshot of the OCR knobs that change produced text (text-cache key inputs).
+
+        The text extractor composes these with its own extraction knobs to build
+        the settings fingerprint of the text-cache key, so a change to any OCR
+        setting (language, DPI tier, PSM, mutool usage, page sampling, timeout)
+        yields a cache miss instead of stale text.
+        """
+        return OCRFingerprintInputs(
+            ocr_lang=self.ocr_lang or "",
+            ocr_dpi=int(self.cfg.get("dpi", 0)),
+            ocr_psm=self.psm,
+            ocr_enhanced=self.enhanced,
+            use_mutool=self.use_mutool,
+            ocr_head_pages=self.head_pages,
+            ocr_tail_pages=self.tail_pages,
+            subprocess_timeout=self.subprocess_timeout,
+            mutool_path=str(self.mutool_path or ""),
+        )
 
     def _validate_mutool(self, path: str) -> str | None:
         """

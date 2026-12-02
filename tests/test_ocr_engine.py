@@ -4,7 +4,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from PIL import Image, ImageDraw
 
-from renai.engines.ocr import OPENCV_AVAILABLE, OCREngine
+from renai.cache.manager import text_settings_fingerprint
+from renai.engines.ocr import OPENCV_AVAILABLE, OCREngine, OCRFingerprintInputs
 from renai.engines.render import RenderedPage
 
 
@@ -308,3 +309,81 @@ async def test_mutool_backend_timeout_returns_empty():
 
     assert rendered == {}
     process_mock.kill.assert_called_once()
+
+
+class TestTextCacheFingerprintInputs:
+    """Engine-side seam for text-cache fingerprint construction (SSoT for OCR knobs)."""
+
+    def test_snapshot_matches_constructor_knobs(self):
+        engine = OCREngine(
+            use_mutool=False,
+            dpi=200,
+            head_pages=2,
+            tail_pages=1,
+            psm=6,
+            ocr_lang="eng",
+            subprocess_timeout=90,
+        )
+        assert engine.text_cache_fingerprint_inputs() == OCRFingerprintInputs(
+            ocr_lang="eng",
+            ocr_dpi=200,
+            ocr_psm=6,
+            ocr_enhanced=False,
+            use_mutool=False,
+            ocr_head_pages=2,
+            ocr_tail_pages=1,
+            subprocess_timeout=90,
+            mutool_path="mutool",
+        )
+
+    def test_enhanced_mode_uses_enhanced_dpi_tier(self):
+        engine = OCREngine(enhanced=True, dpi=150, enhanced_dpi=300, silent=True)
+        assert engine.text_cache_fingerprint_inputs().ocr_dpi == 300
+
+    def test_fingerprint_through_seam_matches_literal_construction(self):
+        """Building the text-cache fingerprint through the engine seam must yield
+        the exact digest the historical literal construction produced: any drift
+        here would silently invalidate every cached text row.
+        """
+        engine = OCREngine(
+            use_mutool=False,
+            dpi=200,
+            head_pages=2,
+            tail_pages=1,
+            psm=6,
+            ocr_lang="eng",
+            subprocess_timeout=90,
+        )
+        inputs = engine.text_cache_fingerprint_inputs()
+        common = {
+            "text_length": 1200,
+            "extraction_mode": "head-tail",
+            "head_ratio": 0.7,
+            "extraction_pages": 5,
+            "extractor": "pymupdf",
+        }
+        via_seam = text_settings_fingerprint(
+            **common,
+            ocr_lang=inputs.ocr_lang,
+            ocr_dpi=inputs.ocr_dpi,
+            ocr_psm=inputs.ocr_psm,
+            ocr_enhanced=inputs.ocr_enhanced,
+            use_mutool=inputs.use_mutool,
+            ocr_head_pages=inputs.ocr_head_pages,
+            ocr_tail_pages=inputs.ocr_tail_pages,
+            subprocess_timeout=inputs.subprocess_timeout,
+            mutool_path=inputs.mutool_path,
+        )
+        literal = text_settings_fingerprint(
+            **common,
+            ocr_lang="eng",
+            ocr_dpi=200,
+            ocr_psm=6,
+            ocr_enhanced=False,
+            use_mutool=False,
+            ocr_head_pages=2,
+            ocr_tail_pages=1,
+            subprocess_timeout=90,
+            mutool_path="mutool",
+        )
+        assert via_seam == literal
