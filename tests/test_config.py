@@ -1044,9 +1044,7 @@ class TestConstantHelpers:
                     settings_imports.add(module)
                 # Catch ``from renai.config import settings``.
                 settings_imports.update(
-                    f"{module}.{alias.name}"
-                    for alias in node.names
-                    if "settings" in alias.name
+                    f"{module}.{alias.name}" for alias in node.names if "settings" in alias.name
                 )
             elif isinstance(node, ast.Import):
                 settings_imports.update(
@@ -1054,12 +1052,8 @@ class TestConstantHelpers:
                 )
             elif isinstance(node, ast.Call):
                 func = node.func
-                is_dynamic_import = (
-                    (isinstance(func, ast.Name) and func.id == "__import__")
-                    or (
-                        isinstance(func, ast.Attribute)
-                        and func.attr in {"import_module", "__import__"}
-                    )
+                is_dynamic_import = (isinstance(func, ast.Name) and func.id == "__import__") or (
+                    isinstance(func, ast.Attribute) and func.attr in {"import_module", "__import__"}
                 )
                 if is_dynamic_import and node.args:
                     argument = node.args[0]
