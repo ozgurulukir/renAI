@@ -17,10 +17,22 @@ from renai.utils import ensure_secure_dir
 
 logger = logging.getLogger(__name__)
 
-# Thread-safe lock for all cache database operations. Held by the public
-# read/write/clear operations; ``_get_db_connection`` expects it to be held
-# by its caller and must not acquire it again (Lock is not reentrant).
-_cache_lock = threading.Lock()
+# Locks are shared per resolved cache root so two ``Cache`` instances pointing
+# at the same directory still serialize their SQLite operations. Instances for
+# different roots are independent, which is what lets tests construct isolated
+# caches without touching a single process-wide lock.
+_root_locks: dict[Path, threading.Lock] = {}
+_root_locks_guard = threading.Lock()
+
+# The OCR debug directory is process-global, so clearing it must be serialized
+# across caches rooted at different directories.
+_debug_cache_lock = threading.Lock()
+
+
+def _lock_for_root(root: Path) -> threading.Lock:
+    key = root.resolve()
+    with _root_locks_guard:
+        return _root_locks.setdefault(key, threading.Lock())
 
 
 class _CacheStore:
@@ -29,8 +41,9 @@ class _CacheStore:
     One connection is opened per cache root (lazily, on first use) and reused
     for every operation, instead of opening a fresh connection and re-running
     the secure-dir setup, DDL, and PRAGMAs on each call. All use is serialized
-    by ``_cache_lock`` held by the public operations, so a single connection
-    with ``check_same_thread=False`` is safe across worker threads. A broken
+    by the per-root lock from ``_lock_for_root`` held by the public
+    operations, so a single connection with ``check_same_thread=False`` is
+    safe across worker threads. A broken
     connection is discarded so the next operation opens a fresh one rather
     than poisoning the store for the rest of the run.
     """
@@ -281,7 +294,8 @@ def _get_db_connection(db_dir: Path) -> contextlib.AbstractContextManager[sqlite
 
     The connection is opened (secure dir, WAL, DDL, synchronous pragma) on
     first use and reused for every subsequent operation against the same
-    cache root. The caller must hold ``_cache_lock``.
+    cache root. The caller must hold the per-root lock from
+    ``_lock_for_root(db_dir)``.
     """
     key = db_dir.resolve()
     store = _stores.get(key)
@@ -319,53 +333,13 @@ def _init_db(conn: sqlite3.Connection) -> None:
 
 
 def read_text_cache(key: TextCacheKey, cache_dir: Path | None = None) -> str | None:
-    """Read cached text content from SQLite (with legacy file fallback)."""
-    with _cache_lock:
-        db_dir = _resolve_cache_dir(cache_dir)
-        cache_key = _encode_text_key(key)
-        try:
-            with _get_db_connection(db_dir) as conn:
-                cursor = conn.cursor()
-                cursor.execute("SELECT content FROM text_cache WHERE cache_key = ?", (cache_key,))
-                row = cursor.fetchone()
-                if row:
-                    return row[0]
-        except Exception as e:
-            logger.warning(f"Failed to read text cache {cache_key}: {e}")
-
-        # Fallback to legacy file reading if present (guarded against path traversal)
-        legacy_root = (db_dir / "text").resolve()
-        legacy_path = (legacy_root / cache_key).resolve()
-        if not legacy_path.is_relative_to(legacy_root):
-            logger.warning("Blocked legacy text-cache path traversal: %s", cache_key)
-            return None
-        try:
-            if legacy_path.exists():
-                return legacy_path.read_text(encoding="utf-8")
-        except Exception as e:
-            logger.warning(f"Failed to read text cache {legacy_path}: {e}")
-    return None
+    """Read cached text content (compatibility delegate to :class:`Cache`)."""
+    return Cache(cache_dir).read_text(key)
 
 
 def write_text_cache(key: TextCacheKey, content: str, cache_dir: Path | None = None) -> bool:
-    """Write text content to SQLite cache atomically."""
-    with _cache_lock:
-        db_dir = _resolve_cache_dir(cache_dir)
-        cache_key = _encode_text_key(key)
-        try:
-            with _get_db_connection(db_dir) as conn, conn:
-                conn.execute(
-                    """
-                    INSERT OR REPLACE INTO text_cache (cache_key, content)
-                    VALUES (?, ?)
-                    """,
-                    (cache_key, content),
-                )
-                _prune_table(conn, "text_cache", MAX_TEXT_CACHE_ROWS)
-            return True
-        except Exception as e:
-            logger.warning(f"Failed to write text cache {cache_key}: {e}")
-            return False
+    """Write text content (compatibility delegate to :class:`Cache`)."""
+    return Cache(cache_dir).write_text(key, content)
 
 
 def _read_from_legacy_file(legacy_path: Path, provider: str, model: str) -> dict[str, Any] | None:
@@ -404,8 +378,8 @@ def _parse_metadata_row(
     identity and are NOT judged here — the caller owns the producing-identity
     validation. Legacy rows without the marker keep the old behavior: their
     provider/model columns are compared against ``provider``/``model`` and
-    mismatches are deleted. The caller holds ``_cache_lock`` and an open
-    connection.
+    mismatches are deleted. The caller holds the per-root lock from
+    ``_lock_for_root`` and an open connection.
     """
     cached_provider, cached_model, metadata_json = row
 
@@ -463,7 +437,8 @@ def _read_provenance_cache_data(
     on a miss the pre-provenance key (which embedded provider/model) is tried so
     rows written by earlier versions stay readable. Returns
     ``(cache_data, producing_identity)`` with ``producing_identity=None`` for
-    legacy rows, or ``None`` on a miss. The caller must hold ``_cache_lock``.
+    legacy rows, or ``None`` on a miss. The caller must hold the per-root
+    lock from ``_lock_for_root(cache_dir)``.
     Reserved keys other than the producing identity (e.g. ``_is_vision_doc``)
     are left in the dict for the caller.
     """
@@ -570,6 +545,228 @@ class CacheSource(NamedTuple):
     version_fingerprint: str | None = None
 
 
+class Cache:
+    """A cache rooted at one directory, with a narrow, explicit interface.
+
+    SQLite connections, pruning, legacy-file fallback, and corruption reset are
+    private details. Construct one per root to get isolated state; instances
+    pointing at the same root share only the lock and connection needed for
+    correct concurrent access to the same database file.
+    """
+
+    def __init__(self, cache_root: Path | None = None) -> None:
+        self.root = _resolve_cache_dir(cache_root)
+        self._lock = _lock_for_root(self.root)
+
+    def read_text(self, key: TextCacheKey) -> str | None:
+        """Read cached text, falling back to a legacy file when present."""
+        with self._lock:
+            cache_key = _encode_text_key(key)
+            try:
+                with _get_db_connection(self.root) as conn:
+                    cursor = conn.cursor()
+                    cursor.execute(
+                        "SELECT content FROM text_cache WHERE cache_key = ?", (cache_key,)
+                    )
+                    row = cursor.fetchone()
+                    if row:
+                        return row[0]
+            except Exception as e:
+                logger.warning(f"Failed to read text cache {cache_key}: {e}")
+
+            # Fallback to legacy file reading if present (guarded against path traversal)
+            legacy_root = (self.root / "text").resolve()
+            legacy_path = (legacy_root / cache_key).resolve()
+            if not legacy_path.is_relative_to(legacy_root):
+                logger.warning("Blocked legacy text-cache path traversal: %s", cache_key)
+                return None
+            try:
+                if legacy_path.exists():
+                    return legacy_path.read_text(encoding="utf-8")
+            except Exception as e:
+                logger.warning(f"Failed to read text cache {legacy_path}: {e}")
+        return None
+
+    def write_text(self, key: TextCacheKey, content: str) -> bool:
+        """Write text content atomically; ``False`` means a cache miss."""
+        with self._lock:
+            cache_key = _encode_text_key(key)
+            try:
+                with _get_db_connection(self.root) as conn, conn:
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO text_cache (cache_key, content)
+                        VALUES (?, ?)
+                        """,
+                        (cache_key, content),
+                    )
+                    _prune_table(conn, "text_cache", MAX_TEXT_CACHE_ROWS)
+                return True
+            except Exception as e:
+                logger.warning(f"Failed to write text cache {cache_key}: {e}")
+                return False
+
+    def read_metadata[V: BaseModel](
+        self,
+        key: MetadataCacheKey,
+        model_class: type[V] | None = None,
+    ) -> tuple[Any | None, CacheSource | None]:
+        """Read cached metadata with its persisted extraction provenance.
+
+        Returns ``(metadata, source)``; ``source`` is ``None`` on a miss. With
+        ``model_class=None`` the raw dict is returned unvalidated (the reserved
+        bookkeeping keys are still stripped). Validity judgments (rule
+        signature, producing identity, version fingerprint) belong to the
+        middleware; this method only surfaces stored provenance (#247).
+        """
+        with self._lock:
+            cache_key = _encode_metadata_key(key)
+            legacy_key = _encode_legacy_metadata_key(key)
+            legacy_path = self.root / "metadata" / legacy_key
+            provenance = _read_provenance_cache_data(
+                self.root, [cache_key, legacy_key], legacy_path, key.provider, key.model
+            )
+            if provenance is not None:
+                cache_data, produced = provenance
+            else:
+                cache_data, produced = None, None
+
+            is_vision_doc = _pop_typed(
+                cache_data,
+                "_is_vision_doc",
+                bool,
+                f"metadata cache row {cache_key}",
+            )
+            rule_signature = _pop_typed(
+                cache_data, "_rule_sig", str, f"metadata cache row {cache_key}"
+            )
+            version_fingerprint = _pop_typed(
+                cache_data, "_version_fp", str, f"metadata cache row {cache_key}"
+            )
+
+            source = CacheSource(
+                is_vision_doc=is_vision_doc,
+                rule_signature=rule_signature,
+                produced_by_provider=produced[0] if produced else None,
+                produced_by_model=produced[1] if produced else None,
+                version_fingerprint=version_fingerprint,
+            )
+            if cache_data is None:
+                return None, None
+            if model_class is None:
+                return cache_data, source
+            validated = _validate_cached_metadata(cache_data, model_class)
+            if validated is None:
+                return None, None
+            return validated, source
+
+    def write_metadata(
+        self,
+        key: MetadataCacheKey,
+        metadata: BaseModel | dict[str, Any],
+        *,
+        is_vision_doc: bool | None = None,
+        rule_signature: str | None = None,
+        produced_provider: str | None = None,
+        produced_model: str | None = None,
+        version_fingerprint: str | None = None,
+    ) -> bool:
+        """Write metadata atomically, recording producing-engine provenance."""
+        with self._lock:
+            cache_key = _encode_metadata_key(key)
+            row_provider = produced_provider if produced_provider is not None else key.provider
+            row_model = produced_model if produced_model is not None else key.model
+            try:
+                data = metadata.model_dump() if isinstance(metadata, BaseModel) else dict(metadata)
+                data["_prod_provider"] = row_provider
+                data["_prod_model"] = row_model
+                if is_vision_doc is not None:
+                    data["_is_vision_doc"] = is_vision_doc
+                data["_rule_sig"] = rule_signature or ""
+                data["_version_fp"] = (
+                    version_fingerprint
+                    if version_fingerprint is not None
+                    else metadata_version_fingerprint()
+                )
+                metadata_json = json.dumps(data, ensure_ascii=False, indent=4)
+
+                with _get_db_connection(self.root) as conn, conn:
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO metadata_cache
+                        (cache_key, provider, model, metadata_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (cache_key, row_provider, row_model, metadata_json),
+                    )
+                    _prune_table(conn, "metadata_cache", MAX_METADATA_CACHE_ROWS)
+                return True
+            except sqlite3.DatabaseError as e:
+                # Caching is best-effort: extraction succeeded, so never fail
+                # the run — but a broken store must not look like a routine miss.
+                logger.error(
+                    f"Metadata cache database {self.root / 'cache.db'} is corrupt or unreadable "
+                    f"({e}); metadata was extracted but NOT cached. Delete or rename the file "
+                    "to rebuild."
+                )
+                return False
+            except Exception as e:
+                logger.warning(f"Failed to write metadata cache {cache_key}: {e}")
+                return False
+
+    def clear(self) -> dict[str, int]:
+        """Clear all caches without double-counting, resetting a corrupt DB honestly."""
+        with self._lock:
+            text_keys: set[str] = set()
+            metadata_keys: set[str] = set()
+            db_reset = 0
+
+            db_path = self.root / "cache.db"
+            if db_path.exists():
+                try:
+                    with _get_db_connection(self.root) as conn:
+                        cursor = conn.cursor()
+                        cursor.execute("SELECT cache_key FROM text_cache")
+                        text_keys.update(row[0] for row in cursor.fetchall())
+
+                        cursor.execute("SELECT cache_key FROM metadata_cache")
+                        metadata_keys.update(row[0] for row in cursor.fetchall())
+
+                        with conn:
+                            conn.execute("DELETE FROM text_cache")
+                            conn.execute("DELETE FROM metadata_cache")
+                        conn.execute("VACUUM;")
+                except sqlite3.DatabaseError as e:
+                    logger.warning(f"Cache database is corrupt ({e}); resetting it from scratch")
+                    db_reset = _reset_corrupt_db(self.root)
+                except Exception as e:
+                    logger.warning(f"Failed to clear DB cache: {e}")
+
+            targets = [
+                ("text", self.root / "text", text_keys),
+                ("metadata", self.root / "metadata", metadata_keys),
+            ]
+
+            for _, target_path, keys_set in targets:
+                if target_path.exists() and target_path.is_dir():
+                    try:
+                        keys_set.update(f.name for f in target_path.iterdir() if f.is_file())
+                        shutil.rmtree(target_path)
+                    except Exception as e:
+                        logger.warning(f"Failed to clear cache directory at {target_path}: {e}")
+
+            ocr_count = _clear_debug_cache()
+            models_dev_count = _clear_models_dev_cache(self.root)
+
+            return {
+                "text": len(text_keys),
+                "metadata": len(metadata_keys),
+                "ocr_debug": ocr_count,
+                "models_dev": models_dev_count,
+                "db_reset": db_reset,
+            }
+
+
 @overload
 def read_metadata_cache[V: BaseModel](
     key: MetadataCacheKey,
@@ -591,62 +788,8 @@ def read_metadata_cache[V: BaseModel](
     model_class: type[V] | None = None,
     cache_dir: Path | None = None,
 ) -> tuple[Any | None, CacheSource | None]:
-    """Read cached metadata together with its persisted extraction provenance.
-
-    Returns ``(metadata, source)``; ``source`` is ``None`` on a miss. With
-    ``model_class=None`` the raw dict is returned unvalidated (the reserved
-    bookkeeping keys are still stripped). See :class:`CacheSource` for the
-    meaning of the individual fields.
-
-    ``key.provider``/``key.model`` do not select or validate current rows —
-    the cache key is identity-free and the producing identity is validated by
-    the caller. They are used only for rows written before provenance was
-    stored: locating their legacy keys and the historical compare-and-invalidate.
-
-    Validity judgments (rule signature, producing identity, version
-    fingerprint) live with the caller — the cache middleware is the single
-    place that applies them (#247); this function only surfaces the stored
-    provenance.
-    """
-    with _cache_lock:
-        cache_dir = _resolve_cache_dir(cache_dir)
-        cache_key = _encode_metadata_key(key)
-        legacy_key = _encode_legacy_metadata_key(key)
-        legacy_path = cache_dir / "metadata" / legacy_key
-        provenance = _read_provenance_cache_data(
-            cache_dir, [cache_key, legacy_key], legacy_path, key.provider, key.model
-        )
-        if provenance is not None:
-            cache_data, produced = provenance
-        else:
-            cache_data, produced = None, None
-
-        is_vision_doc = _pop_typed(
-            cache_data,
-            "_is_vision_doc",
-            bool,
-            f"metadata cache row {cache_key}",
-        )
-        rule_signature = _pop_typed(cache_data, "_rule_sig", str, f"metadata cache row {cache_key}")
-        version_fingerprint = _pop_typed(
-            cache_data, "_version_fp", str, f"metadata cache row {cache_key}"
-        )
-
-        source = CacheSource(
-            is_vision_doc=is_vision_doc,
-            rule_signature=rule_signature,
-            produced_by_provider=produced[0] if produced else None,
-            produced_by_model=produced[1] if produced else None,
-            version_fingerprint=version_fingerprint,
-        )
-        if cache_data is None:
-            return None, None
-        if model_class is None:
-            return cache_data, source
-        validated = _validate_cached_metadata(cache_data, model_class)
-        if validated is None:
-            return None, None
-        return validated, source
+    """Read cached metadata (compatibility delegate to :class:`Cache`)."""
+    return Cache(cache_dir).read_metadata(key, model_class)
 
 
 def write_metadata_cache(
@@ -660,135 +803,29 @@ def write_metadata_cache(
     produced_model: str | None = None,
     version_fingerprint: str | None = None,
 ) -> bool:
-    """Write metadata to SQLite cache atomically.
-
-    The row is written under the structured ``key``'s current (identity-free)
-    encoding. ``produced_provider``/``produced_model`` carry the identity of
-    the engine that PRODUCED the record — which may differ from
-    ``key.provider``/``key.model`` (the requested engine) under
-    ``--fallback vision``; they default to the requested identity. The
-    producing identity is written to the row columns and persisted under the
-    reserved ``_prod_provider``/``_prod_model`` keys so cache hits can
-    validate against the producing engine. When ``is_vision_doc`` is not None, the observed
-    extraction source is persisted under the reserved ``_is_vision_doc`` key so
-    cache hits can replay the fact instead of reconstructing it from request
-    flags. The category-universe ``rule_signature`` is always persisted (empty
-    string for global categories) so rule-scoped runs can tell their records
-    apart from global ones. ``version_fingerprint`` (see
-    :func:`metadata_version_fingerprint`) is persisted under ``_version_fp``;
-    it defaults to the current fingerprint so rows always carry the prompts,
-    schemas and app version they were extracted under (#247).
-    """
-    with _cache_lock:
-        db_dir = _resolve_cache_dir(cache_dir)
-        cache_key = _encode_metadata_key(key)
-        row_provider = produced_provider if produced_provider is not None else key.provider
-        row_model = produced_model if produced_model is not None else key.model
-        try:
-            data = metadata.model_dump() if isinstance(metadata, BaseModel) else dict(metadata)
-            data["_prod_provider"] = row_provider
-            data["_prod_model"] = row_model
-            if is_vision_doc is not None:
-                data["_is_vision_doc"] = is_vision_doc
-            data["_rule_sig"] = rule_signature or ""
-            data["_version_fp"] = (
-                version_fingerprint
-                if version_fingerprint is not None
-                else metadata_version_fingerprint()
-            )
-            metadata_json = json.dumps(data, ensure_ascii=False, indent=4)
-
-            with _get_db_connection(db_dir) as conn, conn:
-                conn.execute(
-                    """
-                    INSERT OR REPLACE INTO metadata_cache
-                    (cache_key, provider, model, metadata_json)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (cache_key, row_provider, row_model, metadata_json),
-                )
-                _prune_table(conn, "metadata_cache", MAX_METADATA_CACHE_ROWS)
-            return True
-        except sqlite3.DatabaseError as e:
-            # Caching is best-effort: extraction succeeded, so never fail the
-            # run — but a broken store must not look like a routine miss.
-            logger.error(
-                f"Metadata cache database {db_dir / 'cache.db'} is corrupt or unreadable ({e}); "
-                "metadata was extracted but NOT cached. Delete or rename the file to rebuild."
-            )
-            return False
-        except Exception as e:
-            logger.warning(f"Failed to write metadata cache {cache_key}: {e}")
-            return False
+    """Write metadata (compatibility delegate to :class:`Cache`)."""
+    return Cache(cache_dir).write_metadata(
+        key,
+        metadata,
+        is_vision_doc=is_vision_doc,
+        rule_signature=rule_signature,
+        produced_provider=produced_provider,
+        produced_model=produced_model,
+        version_fingerprint=version_fingerprint,
+    )
 
 
 def clear_all_cache(cache_dir: Path | None = None) -> dict[str, int]:
-    """Clear all caches (text, metadata, and ocr_debug) without double-counting.
-
-    On a corrupt database the ``cache.db`` (plus WAL/SHM sidecars) is removed
-    and an empty store recreated, reported honestly via the ``db_reset`` count
-    instead of silently reporting "already empty" (#248). After a successful
-    delete a ``VACUUM`` reclaims the freed pages so clearing shrinks the file.
-    """
-    with _cache_lock:
-        if cache_dir is None:
-            cache_dir = CACHE_DIR
-
-        text_keys: set[str] = set()
-        metadata_keys: set[str] = set()
-        db_reset = 0
-
-        db_path = cache_dir / "cache.db"
-        if db_path.exists():
-            try:
-                with _get_db_connection(cache_dir) as conn:
-                    cursor = conn.cursor()
-                    cursor.execute("SELECT cache_key FROM text_cache")
-                    text_keys.update(row[0] for row in cursor.fetchall())
-
-                    cursor.execute("SELECT cache_key FROM metadata_cache")
-                    metadata_keys.update(row[0] for row in cursor.fetchall())
-
-                    with conn:
-                        conn.execute("DELETE FROM text_cache")
-                        conn.execute("DELETE FROM metadata_cache")
-                    conn.execute("VACUUM;")
-            except sqlite3.DatabaseError as e:
-                logger.warning(f"Cache database is corrupt ({e}); resetting it from scratch")
-                db_reset = _reset_corrupt_db(cache_dir)
-            except Exception as e:
-                logger.warning(f"Failed to clear DB cache: {e}")
-
-        targets = [
-            ("text", cache_dir / "text", text_keys),
-            ("metadata", cache_dir / "metadata", metadata_keys),
-        ]
-
-        for _, target_path, keys_set in targets:
-            if target_path.exists() and target_path.is_dir():
-                try:
-                    keys_set.update(f.name for f in target_path.iterdir() if f.is_file())
-                    shutil.rmtree(target_path)
-                except Exception as e:
-                    logger.warning(f"Failed to clear cache directory at {target_path}: {e}")
-
-        ocr_count = _clear_debug_cache()
-        models_dev_count = _clear_models_dev_cache(cache_dir)
-
-        return {
-            "text": len(text_keys),
-            "metadata": len(metadata_keys),
-            "ocr_debug": ocr_count,
-            "models_dev": models_dev_count,
-            "db_reset": db_reset,
-        }
+    """Clear all caches (compatibility delegate to :class:`Cache`)."""
+    return Cache(cache_dir).clear()
 
 
 def _reset_corrupt_db(cache_dir: Path) -> int:
     """Delete a corrupt ``cache.db`` (with sidecars) and recreate an empty store.
 
-    The caller holds ``_cache_lock``. Returns 1 on a successful reset, 0 when
-    the corrupt files could not be removed (the failure is reported honestly
+    The caller holds the per-root lock from ``_lock_for_root(cache_dir)``.
+    Returns 1 on a successful reset, 0 when the corrupt files could not be
+    removed (the failure is reported honestly
     by the caller surfacing ``db_reset = 0``).
     """
     key = cache_dir.resolve()
@@ -816,19 +853,20 @@ def _reset_corrupt_db(cache_dir: Path) -> int:
 
 
 def _clear_debug_cache() -> int:
-    """Clear OCR debug directory."""
-    if not DEBUG_DIR.exists():
-        return 0
-    try:
-        if DEBUG_DIR.is_dir():
-            count = len(list(DEBUG_DIR.glob("*")))
-            shutil.rmtree(DEBUG_DIR)
-            return count
-        DEBUG_DIR.unlink()
-        return 1
-    except Exception as e:
-        logger.warning(f"Failed to clear ocr_debug cache at {DEBUG_DIR}: {e}")
-        return 0
+    """Clear the process-global OCR debug directory."""
+    with _debug_cache_lock:
+        if not DEBUG_DIR.exists():
+            return 0
+        try:
+            if DEBUG_DIR.is_dir():
+                count = len(list(DEBUG_DIR.glob("*")))
+                shutil.rmtree(DEBUG_DIR)
+                return count
+            DEBUG_DIR.unlink()
+            return 1
+        except Exception as e:
+            logger.warning(f"Failed to clear ocr_debug cache at {DEBUG_DIR}: {e}")
+            return 0
 
 
 def _clear_models_dev_cache(cache_dir: Path) -> int:

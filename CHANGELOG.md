@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `undo-last` command is now hidden from `--help` (it remains a working backward-compatibility alias for `undo`, which keeps its description).
 - **Config import cycle (#312)**: settings-backed accessors moved from `config/constants.py` to `config/paths.py`. `constants.py` now has no settings import (direct or deferred), so `settings -> constants` is a one-way dependency. Existing `renai.config` re-exports are unchanged.
 - Missing-source failures from the exported `safe_move_file` / `safe_copy_file` now raise `MissingSourceError`, a `FileOperationError` that also subclasses `FileNotFoundError` (and `OSError`), so downstream `except FileNotFoundError` / `except OSError` callers keep working. The contract and migration guidance are documented in `docs/file-operations-api.md`; `file_path` metadata is preserved.
+- **Cache subsystem (#310)**: `renai.cache.manager.Cache(cache_root)` is now the deep interface (`read_text`, `write_text`, `read_metadata`, `write_metadata`, `clear`). SQLite handling, pruning, legacy fallback, and corruption reset are private; the existing module-level functions delegate to it, so callers keep working. Instances rooted at different directories hold independent database and legacy-file state.
 
 ### Fixed
 
