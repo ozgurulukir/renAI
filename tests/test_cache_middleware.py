@@ -669,11 +669,13 @@ async def test_concurrent_identical_requests_share_one_call(tmp_path):
     # Calling gather() schedules all eight callers immediately; the future is
     # awaited below, after the gate opens.
     gather_future = asyncio.gather(*[processor.extract(request) for _ in range(8)])
-    await started.wait()  # single-flight owner is registered and parked on the gate
+    # Bound both waits so a single-flight regression fails the test instead of
+    # hanging the whole CI job.
+    await asyncio.wait_for(started.wait(), timeout=5)  # owner registered and parked
     await asyncio.sleep(0)  # let every remaining caller join the in-flight task
     release.set()
 
-    results = await gather_future
+    results = await asyncio.wait_for(gather_future, timeout=5)
 
     assert processor.call_count == 1
     assert all(result.title == "Extracted Title" for result, _ in results)

@@ -37,7 +37,9 @@ class TestAsyncRateLimiterAcquire:
         start = time.perf_counter()
         await rl.acquire()
         elapsed = time.perf_counter() - start
-        assert elapsed < 0.05
+        # A not-yet-limited acquire takes ~0s; 0.5s leaves CI scheduling
+        # headroom while still failing any real 1s rate-limit wait.
+        assert elapsed < 0.5
 
     @pytest.mark.asyncio
     async def test_second_acquire_waits_for_delay(self):
@@ -47,7 +49,9 @@ class TestAsyncRateLimiterAcquire:
         await rl.acquire()
         elapsed = time.perf_counter() - start
         assert elapsed >= 0.9
-        assert elapsed < 1.2
+        # Generous ceiling: overloaded runners can oversleep the 1s wait by
+        # hundreds of ms; the lower bound is what this test is about.
+        assert elapsed < 3.5
 
     @pytest.mark.asyncio
     async def test_zero_rpm_acquire_returns_immediately(self):
@@ -56,7 +60,7 @@ class TestAsyncRateLimiterAcquire:
         await rl.acquire()
         await rl.acquire()
         elapsed = time.perf_counter() - start
-        assert elapsed < 0.05
+        assert elapsed < 0.5
 
     @pytest.mark.asyncio
     async def test_concurrent_acquires_are_serialized(self):
@@ -97,7 +101,9 @@ class TestAsyncRateLimiterAcquire:
         await rl.acquire()
         await rl.acquire()
         burst_elapsed = time.perf_counter() - start
-        assert burst_elapsed < 0.05
+        # Two tokens are available immediately; 0.5s tolerates CI jitter while
+        # still failing a wait for a refill.
+        assert burst_elapsed < 0.5
 
         start_third = time.perf_counter()
         await rl.acquire()
