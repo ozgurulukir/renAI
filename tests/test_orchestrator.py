@@ -363,6 +363,23 @@ async def test_run_pipeline_closes_engines_on_failure():
     engine.aclose.assert_awaited_once()
 
 
+def test_collect_files_stops_when_event_set(tmp_path):
+    """A set stop event breaks the walk immediately (cancellation seam for the
+    off-loop directory scan)."""
+    import threading
+
+    from renai.processors.orchestrator import collect_files
+
+    (tmp_path / "book.pdf").write_bytes(b"%PDF-")
+    processor = MagicMock()
+    processor.supported_extensions = {".pdf"}
+
+    stop_event = threading.Event()
+    stop_event.set()
+
+    assert collect_files(tmp_path, processor, recursive=True, stop_event=stop_event) == []
+
+
 def test_collect_files_does_not_skip_substring_named_dirs(tmp_path):
     """A directory whose name merely CONTAINS a quarantine name must be processed (#195).
 
