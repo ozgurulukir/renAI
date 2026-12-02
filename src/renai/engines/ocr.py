@@ -11,6 +11,7 @@ import atexit
 import contextlib
 import logging
 import multiprocessing
+import os
 import re
 import shutil
 import subprocess
@@ -54,16 +55,18 @@ except ImportError:
 def _apply_tesseract_cmd(path: Path) -> bool:
     """Point pytesseract at a TESSERACT_PATH override if it is usable.
 
-    ``exists()`` alone accepted directories and other non-executables, which
-    broke OCR confusingly at first call; a ``is_file()`` check warns at startup
-    instead, and an unusable env path keeps pytesseract's PATH default so a
-    working system Tesseract is not masked by a broken override.
+    ``exists()`` alone accepted directories and non-executable files, which
+    broke OCR confusingly at first call; an executable ``is_file()`` check warns
+    at startup instead, and an unusable env path keeps pytesseract's PATH
+    default so a working system Tesseract is not masked by a broken override.
     """
-    if path.is_file():
+    if path.is_file() and (os.name == "nt" or os.access(path, os.X_OK)):
         pytesseract.pytesseract.tesseract_cmd = str(path)  # type: ignore[assignment]
         return True
     if path.exists():
-        logger.warning(f"TESSERACT_PATH points at a non-file ({path}); using PATH default")
+        logger.warning(
+            f"TESSERACT_PATH points at a non-executable file ({path}); using PATH default"
+        )
     return False
 
 

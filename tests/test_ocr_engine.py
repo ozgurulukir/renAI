@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -330,15 +331,39 @@ class TestApplyTesseractCmd:
 
         assert applied is False
         assert pytesseract.pytesseract.tesseract_cmd != str(directory)
-        assert "non-file" in caplog.text
+        assert "non-executable" in caplog.text
 
-    def test_file_override_is_applied(self, tmp_path):
+    def test_non_executable_file_is_rejected_with_warning(self, tmp_path, caplog, monkeypatch):
+        if os.name == "nt":
+            pytest.skip("POSIX executable bit; Windows uses file extension lookup")
+
+        import logging as _logging
+
         import pytesseract
 
         from renai.engines.ocr import _apply_tesseract_cmd
 
         binary = tmp_path / "tesseract"
         binary.write_text("#!/bin/sh\n")
+        binary.chmod(0o644)
+        monkeypatch.setattr(pytesseract.pytesseract, "tesseract_cmd", "tesseract")
+
+        with caplog.at_level(_logging.WARNING, logger="renai.engines.ocr"):
+            applied = _apply_tesseract_cmd(binary)
+
+        assert applied is False
+        assert pytesseract.pytesseract.tesseract_cmd == "tesseract"
+        assert "non-executable" in caplog.text
+
+    def test_file_override_is_applied(self, tmp_path, monkeypatch):
+        import pytesseract
+
+        from renai.engines.ocr import _apply_tesseract_cmd
+
+        binary = tmp_path / "tesseract"
+        binary.write_text("#!/bin/sh\n")
+        binary.chmod(0o755)
+        monkeypatch.setattr(pytesseract.pytesseract, "tesseract_cmd", "tesseract")
 
         assert _apply_tesseract_cmd(binary) is True
         assert pytesseract.pytesseract.tesseract_cmd == str(binary)

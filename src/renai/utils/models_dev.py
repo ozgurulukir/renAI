@@ -161,8 +161,8 @@ def _get_raw_catalog(force_refresh: bool = False) -> dict:
     try:
         CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
     except Exception as e:
-        # In-memory degrade stays correct without the cache dir; the message
-        # keeps a persistently failing write visible across runs.
+        # In-memory degrade stays correct without the cache dir; DEBUG keeps a
+        # persistently failing write diagnosable without noisy stderr output.
         logger.debug("Could not create models.dev cache directory: %s", e)
 
     if force_refresh or not _cache_is_fresh():

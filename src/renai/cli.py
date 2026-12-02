@@ -147,6 +147,9 @@ def display_warnings(
     fallback_mode: FallbackMode | None = None,
     rename_images: bool = False,
     dry_run: bool = False,
+    *,
+    vision_provider: str | None = None,
+    vision_model: str | None = None,
 ) -> None:
     """Display contextual warnings to the user before processing."""
     if not app_settings.show_warnings or dry_run:
@@ -172,11 +175,12 @@ def display_warnings(
     # Vision work is done by the vision model, not the text model: the guard
     # above already aborts on an unsupported vision model, so this row only
     # warns when the catalog lookup failed at guard time — and it must name
-    # the model that will actually run vision.
+    # the model that will actually run vision, including CLI overrides.
     if fallback_mode == FallbackMode.VISION or rename_images:
         from renai.config import get_effective_vision_model, get_effective_vision_provider
 
-        effective_vision_model = get_effective_vision_model(get_effective_vision_provider())
+        eff_v_provider = vision_provider or get_effective_vision_provider()
+        effective_vision_model = vision_model or get_effective_vision_model(eff_v_provider)
         if effective_vision_model:
             vision_ok = _vision_support_for(effective_vision_model)
             if vision_ok is False:
@@ -616,6 +620,8 @@ def process_cmd(
         final_fallback,
         resolved_rename_images,
         dry_run=dry_run,
+        vision_provider=resolved_vision_provider,
+        vision_model=resolved_vision_model,
     )
     _run_process_pipeline(config, root_dir, resolved_provider, resolved_model)
 
