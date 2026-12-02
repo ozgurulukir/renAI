@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -185,7 +186,11 @@ async def setup_engines(
 
 
 def collect_files(
-    root_dir: Path, processor: BookProcessor, recursive: bool, rename_images: bool = False
+    root_dir: Path,
+    processor: BookProcessor,
+    recursive: bool,
+    rename_images: bool = False,
+    stop_event: threading.Event | None = None,
 ) -> list[Path]:
     """Collect supported files from directory, excluding quarantine folders.
 
@@ -194,11 +199,17 @@ def collect_files(
     whose names merely contain a quarantine folder name (e.g.
     ``Needs_Scan_archive``) are still processed. The ``getattr`` fallback keeps
     test doubles that only stub ``supported_extensions`` usable.
+
+    ``stop_event`` lets the awaiting task break a long walk on cancellation
+    (Ctrl+C): the walk runs in a worker thread, so cancellation alone cannot
+    interrupt it, and shutdown would otherwise wait for ``rglob`` to finish.
     """
     quarantine = getattr(processor.text_extractor, "quarantine", None)
     file_paths = []
     iterator = root_dir.rglob("*") if recursive else root_dir.iterdir()
     for entry in iterator:
+        if stop_event is not None and stop_event.is_set():
+            break
         if (
             entry.is_file()
             and (
@@ -394,25 +405,50 @@ async def _execute_processing_loop(
             async with semaphore:
                 status_display.update(orch_msg.Status.SCANNING.format(f_path.name))
 
-                # BookProcessor reads every behavioral knob from self.config
-                # (populated once at setup); only file_path varies per call.
-                res = await processor.process_file(f_path)
+                # An unexpected crash in one file must not abort the batch: the
+                # worker synthesizes a failure record with the same shape as
+                # BookProcessor's own catch-all, so the file still lands in the
+                # summary's Failed Files table and the progress bar advances.
+                # Cancellation keeps propagating (deliberate Ctrl+C semantics).
+                try:
+                    # BookProcessor reads every behavioral knob from self.config
+                    # (populated once at setup); only file_path varies per call.
+                    res = await processor.process_file(f_path)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    logger.error("Failed to process %s: %s", f_path.name, e)
+                    logger.debug("Failure details for %s", f_path.name, exc_info=True)
+                    res = ProcessingResult(
+                        success=False,
+                        name=f_path.name,
+                        original_name=f_path.name,
+                        error=str(e),
+                    )
                 if config.mode == "evaluate":
                     # Record the engine that actually produced the metadata:
                     # vision fallback results carry the vision provider/model.
-                    if getattr(res, "used_vision", False):
-                        log_provider = getattr(processor, "vision_provider", provider)
-                        log_model = getattr(processor, "vision_model", model or "unknown")
-                    else:
-                        log_provider = provider
-                        log_model = model or "unknown"
-                    await log_evaluation_result(
-                        f_path,
-                        log_provider,
-                        log_model,
-                        res.metadata if res.success else None,
-                        error=None if res.success else res.error,
-                    )
+                    # A logging failure is reported but must not discard the
+                    # file's real result or abort sibling workers.
+                    try:
+                        if getattr(res, "used_vision", False):
+                            log_provider = getattr(processor, "vision_provider", provider)
+                            log_model = getattr(processor, "vision_model", model or "unknown")
+                        else:
+                            log_provider = provider
+                            log_model = model or "unknown"
+                        await log_evaluation_result(
+                            f_path,
+                            log_provider,
+                            log_model,
+                            res.metadata if res.success else None,
+                            error=None if res.success else res.error,
+                        )
+                    except Exception as e:
+                        logger.error("Failed to log evaluation result for %s: %s", f_path.name, e)
+                        logger.debug(
+                            "Evaluation-log failure details for %s", f_path.name, exc_info=True
+                        )
 
                 status_display.update(res)
                 progress.advance(main_task)
@@ -565,8 +601,24 @@ async def run_pipeline(
 
         await processor.setup_move_folders(root_dir)
 
-        # 2. Collection (KeyboardInterrupt propagates to the CLI, which owns exit UX)
-        file_paths = collect_files(root_dir, processor, config.recursive, config.rename_images)
+        # 2. Collection (KeyboardInterrupt propagates to the CLI, which owns exit UX).
+        # The directory walk is blocking I/O (rglob over potentially large or
+        # network trees), so it runs off the event loop like every other
+        # filesystem step in the pipeline. The stop event lets a cancelled run
+        # break the worker out instead of blocking shutdown until the walk ends.
+        stop_event = threading.Event()
+        try:
+            file_paths = await asyncio.to_thread(
+                collect_files,
+                root_dir,
+                processor,
+                config.recursive,
+                config.rename_images,
+                stop_event,
+            )
+        except asyncio.CancelledError:
+            stop_event.set()
+            raise
         if progress_tracker is not None:
             progress_tracker["total"] = len(file_paths)
 
