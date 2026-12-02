@@ -162,7 +162,10 @@ src/renai/
 ├── messages/                # Centralized user-facing strings & error hints
 ├── models/                  # Pydantic SSoT schemas (BookMetadata, ImageMetadata, ProcessingConfig)
 ├── processors/
-│   ├── orchestrator.py      # Pipeline runner, Live UI, evaluation & benchmark modes
+│   ├── orchestrator.py      # Pipeline runner: setup, collection, execution, teardown
+│   ├── terminal_ui.py       # Status display, final & evaluation summaries
+│   ├── benchmark.py         # Extractor benchmark mode
+│   ├── evaluation_log.py    # Per-run buffered evaluation-log object
 │   ├── book.py              # Unified document & image processing coordinator
 │   ├── text_extractor.py    # Format routing, caching & quarantine handling
 │   ├── visual.py            # PDF page sampling & image preprocessing for vision
