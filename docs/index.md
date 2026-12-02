@@ -23,6 +23,8 @@ Exact technical specifications and configuration options:
   `secrets.toml`, `categories.toml`, `folder_rules.toml`, and `eval_models.toml`.
 - [Caching Strategy](CACHING_STRATEGY.md) - SQLite WAL cache keys, provenance validation, invalidation rules, and
   troubleshooting.
+- [File Operations API](file-operations-api.md) - Exception contract for `safe_move_file` / `safe_copy_file`, the
+  `MissingSourceError` compatibility subclass, and root-boundary guarantees.
 - [Privacy & Data Retention](PRIVACY.md) - Data sent to LLM providers, local vs. cloud guidance, and compliance.
 
 ### Explanation

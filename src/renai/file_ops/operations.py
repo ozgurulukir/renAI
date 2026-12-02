@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from ..exceptions import FileOperationError
+from ..exceptions import FileOperationError, MissingSourceError
 from ..utils import ensure_secure_dir, get_file_hash
 
 logger = logging.getLogger(__name__)
@@ -443,8 +443,9 @@ def _safe_transfer(
     if not source_path.exists():
         # Same contract as every other failure in this module: callers receive a
         # RenAIError subclass, not a bare builtin, so the pipeline-wide error
-        # handling never treats a missing source as an unexpected crash.
-        raise FileOperationError(f"Source file {source_path} does not exist", file_path=source_path)
+        # handling never treats a missing source as an unexpected crash. The
+        # MissingSourceError mixin also preserves the historical builtin catches.
+        raise MissingSourceError(f"Source file {source_path} does not exist", file_path=source_path)
 
     if source_root is not None:
         ensure_within_root(source_path, source_root)
@@ -507,8 +508,9 @@ def safe_move_file(
     filesystem work, so a traversal destination fails even in dry-run mode.
     When ``source_root`` is given, ``source_path`` is also validated against it.
 
-    Raises ``FileOperationError`` when the source is missing or a boundary check
-    fails, and re-raises the underlying transfer error on failure.
+    Raises ``MissingSourceError`` (a ``FileOperationError`` that is also a
+    ``FileNotFoundError``) when the source is missing, and ``FileOperationError``
+    when a boundary check fails. Transfer errors are re-raised unchanged.
     """
     return _safe_transfer(
         source_path,
@@ -543,6 +545,10 @@ def safe_copy_file(
     When ``root_dir`` is given, ``dest_path`` is validated against it before any
     filesystem work, so a traversal destination fails even in dry-run mode.
     When ``source_root`` is given, ``source_path`` is also validated against it.
+
+    Raises ``MissingSourceError`` (a ``FileOperationError`` that is also a
+    ``FileNotFoundError``) when the source is missing, and ``FileOperationError``
+    when a boundary check fails. Transfer errors are re-raised unchanged.
     """
     return _safe_transfer(
         source_path,

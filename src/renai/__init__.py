@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from renai.cache.manager import clear_all_cache
     from renai.engines.llm import LLMEngine
     from renai.engines.ocr import OCREngine
+    from renai.exceptions import MissingSourceError
     from renai.file_ops.operations import safe_copy_file, safe_move_file
     from renai.filename.builder import (
         build_book_filename,
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
 _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "BookProcessor": ("renai.processors.book", "BookProcessor"),
     "LLMEngine": ("renai.engines.llm", "LLMEngine"),
+    "MissingSourceError": ("renai.exceptions", "MissingSourceError"),
     "OCREngine": ("renai.engines.ocr", "OCREngine"),
     "TextExtractor": ("renai.processors.text_extractor", "TextExtractor"),
     "VisualProcessor": ("renai.processors.visual", "VisualProcessor"),
@@ -47,6 +49,7 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
 __all__ = [
     "BookProcessor",
     "LLMEngine",
+    "MissingSourceError",
     "OCREngine",
     "TextExtractor",
     "VisualProcessor",

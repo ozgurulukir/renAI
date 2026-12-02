@@ -92,6 +92,19 @@ class TestSafeCopyFile:
         with pytest.raises(FileOperationError, match="Source file .* does not exist"):
             safe_copy_file(source, dest)
 
+    @pytest.mark.parametrize("helper", [safe_copy_file, safe_move_file])
+    def test_missing_source_is_catchable_as_builtin_and_keeps_file_path(self, helper, tmp_path):
+        """Downstream `except FileNotFoundError` / `OSError` callers keep working."""
+        source = tmp_path / "nonexistent.txt"
+
+        with pytest.raises(OSError) as captured:
+            helper(source, tmp_path / "dest.txt")
+
+        err = captured.value
+        assert isinstance(err, FileNotFoundError)
+        assert isinstance(err, FileOperationError)
+        assert err.file_path == source
+
     def test_safe_copy_file_creates_dirs(self, tmp_path):
         """Test that copy creates intermediate directories if needed."""
         source = tmp_path / "source.txt"

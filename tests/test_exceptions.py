@@ -4,6 +4,7 @@ from renai.exceptions import (
     ExtractionError,
     FileOperationError,
     LLMError,
+    MissingSourceError,
     RenAIError,
 )
 
@@ -36,6 +37,17 @@ def test_file_operation_error():
     err = FileOperationError("file moved")
     assert str(err) == "file moved"
     assert isinstance(err, RenAIError)
+
+
+def test_missing_source_error_keeps_builtin_catches():
+    from pathlib import Path
+
+    err = MissingSourceError("missing", file_path=Path("/tmp/gone.txt"))
+    assert isinstance(err, FileOperationError)
+    assert isinstance(err, RenAIError)
+    assert isinstance(err, FileNotFoundError)
+    assert isinstance(err, OSError)
+    assert err.file_path == Path("/tmp/gone.txt")
 
 
 def test_llm_error():
