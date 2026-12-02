@@ -2,7 +2,9 @@
 Application constants for renAI.
 
 This module contains application-level constants including directory paths,
-default categories, and configuration file locations.
+default categories, and configuration file locations. It deliberately has no
+settings imports: settings.py depends on it, so a return edge here would form
+an import cycle. Settings-backed accessors live in renai.config.paths.
 """
 
 import logging
@@ -10,14 +12,10 @@ import os
 import sys
 import tomllib
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from platformdirs import user_data_dir
 
 logger = logging.getLogger(__name__)
-
-if TYPE_CHECKING:
-    from renai.config.settings import AppSettings
 
 # =============================================================================
 # Application Constants
@@ -158,31 +156,12 @@ IMAGE_CATEGORIES = {
 CUSTOM_CATEGORIES_FILE = CATEGORIES_USER_FILE
 
 # =============================================================================
-# Helper Functions for Dynamic Configuration
+# Pure Helper Functions
 # =============================================================================
 
-
-def _app_settings() -> "AppSettings":
-    """Lazy accessor for the settings singleton (avoids the import cycle:
-    settings.py imports constants at module level)."""
-    from renai.config.settings import app_settings
-
-    return app_settings
-
-
-def get_ocr_lang() -> str:
-    """Get OCR language from application settings (CLI env vars / user TOML / defaults)."""
-    return _app_settings().ocr_lang
-
-
-def get_max_text_read_size() -> int:
-    """Get maximum text read size from application settings."""
-    return _app_settings().max_text_read_size
-
-
-def get_subprocess_timeout() -> int:
-    """Get subprocess timeout from application settings."""
-    return _app_settings().subprocess_timeout
+# Settings-backed accessors live in renai.config.paths so this module never
+# imports settings, directly or deferred. That keeps the settings -> constants
+# dependency one-way.
 
 
 def get_image_extensions() -> set[str]:
@@ -259,9 +238,6 @@ __all__ = [
     "SETTINGS_USER_FILE",
     "TESSERACT_PATH",
     "get_image_extensions",
-    "get_max_text_read_size",
-    "get_ocr_lang",
-    "get_subprocess_timeout",
     "get_tesseract_path",
     "load_factory_defaults",
 ]

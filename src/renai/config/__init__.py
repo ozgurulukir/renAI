@@ -36,9 +36,6 @@ from renai.config.constants import (
     SETTINGS_USER_FILE,
     TESSERACT_PATH,
     get_image_extensions,
-    get_max_text_read_size,
-    get_ocr_lang,
-    get_subprocess_timeout,
     get_tesseract_path,
 )
 from renai.config.directories import initialize_directories
@@ -46,6 +43,11 @@ from renai.config.folder_rules import (
     FolderRule,
     get_folder_rule_for,
     load_folder_rules,
+)
+from renai.config.paths import (
+    get_max_text_read_size,
+    get_ocr_lang,
+    get_subprocess_timeout,
 )
 from renai.config.providers import (
     get_allowed_categories,

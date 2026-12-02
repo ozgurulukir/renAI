@@ -1027,7 +1027,45 @@ class TestResolveAllowedBucket:
 
 
 class TestConstantHelpers:
-    """Test constant helper functions in renai.config.constants."""
+    """Test constant helper functions re-exported from renai.config."""
+
+    def test_constants_module_has_no_settings_import(self):
+        """The settings -> constants edge must stay one-way (#312)."""
+        import ast
+
+        from renai.config import constants
+
+        tree = ast.parse(Path(constants.__file__).read_text(encoding="utf-8"))
+        settings_imports = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                if "settings" in module:
+                    settings_imports.add(module)
+                # Catch ``from renai.config import settings``.
+                settings_imports.update(
+                    f"{module}.{alias.name}" for alias in node.names if "settings" in alias.name
+                )
+            elif isinstance(node, ast.Import):
+                settings_imports.update(
+                    alias.name for alias in node.names if "settings" in alias.name
+                )
+            elif isinstance(node, ast.Call):
+                func = node.func
+                is_dynamic_import = (isinstance(func, ast.Name) and func.id == "__import__") or (
+                    isinstance(func, ast.Attribute) and func.attr in {"import_module", "__import__"}
+                )
+                if is_dynamic_import and node.args:
+                    argument = node.args[0]
+                    if isinstance(argument, ast.Constant) and "settings" in str(argument.value):
+                        settings_imports.add(str(argument.value))
+        assert settings_imports == set()
+
+    def test_settings_backed_accessors_come_from_paths(self):
+        from renai.config import get_ocr_lang
+        from renai.config.paths import get_ocr_lang as paths_getter
+
+        assert get_ocr_lang is paths_getter
 
     def test_get_image_extensions(self):
         """Should return the exact set of supported image extensions."""
