@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Evaluation-log batches are now written as a single payload per flush, so a batch cannot interleave with another process's batch on local filesystems; the concurrency contract is documented in `docs/CACHING_STRATEGY.md` (issue #334).
+- Evaluation-log batches are now written as a single buffered payload per flush, so typically-sized batches do not interleave with another process's batch on local filesystems (batches larger than the write buffer may split); the concurrency contract is documented in `docs/CACHING_STRATEGY.md` (issue #334).
 
 ### Fixed
 

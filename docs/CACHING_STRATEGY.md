@@ -352,8 +352,8 @@ renai cache
 
 ## Evaluation log concurrency contract
 
-- One process, one writer: all `EvaluationLog` instances pointed at the same file serialize batch writes through a per-event-loop, per-file write lock, so rows cannot interleave within a process.
-- Each flushed batch is appended as a single payload write; with `O_APPEND`, a batch never interleaves with another process's batch on local filesystems.
+- One process, one writer: all `EvaluationLog` instances pointed at the same file serialize batch writes through a per-event-loop, per-file write lock, so rows cannot interleave within one event loop. (Two event loops in one process get independent locks; the single buffered append below is what keeps their batches atomic.)
+- Each flushed batch is appended as a single buffered write (`O_APPEND`), so typically-sized batches never interleave with another process's batch on local filesystems. A batch larger than the write buffer (~8 KiB) may split into multiple `write(2)` calls and can interleave mid-batch; keep batches modest if you need the guarantee.
 - Cross-process batch ordering is unspecified; do not rely on row order across concurrent processes.
 - No guarantee on network filesystems (NFS/SMB): use one writer per evaluation log file there.
 

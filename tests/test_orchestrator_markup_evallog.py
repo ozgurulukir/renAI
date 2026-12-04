@@ -245,13 +245,35 @@ async def test_log_evaluation_result_emits_deprecation_warning(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_flush_writes_batch_as_single_payload(tmp_path):
+async def test_flush_writes_batch_as_single_payload(tmp_path, monkeypatch):
     """A flushed batch lands as one payload: N rows in buffer order, all valid JSON."""
     log = EvaluationLog(log_file=tmp_path / "eval.jsonl")
     for i in range(3):
         error = "boom" if i == 0 else None
         await log.log(Path(f"f{i}.pdf"), "prov", f"model-{i}", {"title": f"T{i}"}, error=error)
+
+    writes: list[str] = []
+    real_open = Path.open
+
+    def spy_open(self, *args, **kwargs):
+        handle = real_open(self, *args, **kwargs)
+        real_write = handle.write
+
+        def spy_write(data: str) -> int:
+            writes.append(data)
+            return real_write(data)
+
+        handle.write = spy_write
+        return handle
+
+    monkeypatch.setattr(Path, "open", spy_open)
     await log.flush()
+
+    # The batch must land in exactly one f.write call (issue #334): the bytes
+    # are identical to per-row writes, but one syscall cannot interleave with
+    # another process's append on a local filesystem.
+    assert len(writes) == 1
+    assert writes[0].count("\n") == 3
 
     lines = log.log_file.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 3

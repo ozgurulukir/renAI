@@ -5,10 +5,11 @@ as module globals, so concurrent or repeated programmatic pipeline runs cannot
 inherit stale entries or share a lock bound to a dead event loop.
 
 Persistence contract: in-process serialization is via the per-loop/per-file
-write lock, and each flushed batch is appended as a single payload write, so
-rows of one batch never interleave with another process's batch on local
-filesystems. Cross-process ordering of batches is unspecified, and network
-filesystems make no guarantees.
+write lock, and each flushed batch is appended as a single buffered payload
+write, so a typically-sized batch never interleaves with another process's
+batch on local filesystems (batches larger than the write buffer may split;
+see ``docs/CACHING_STRATEGY.md``). Cross-process ordering of batches is
+unspecified, and network filesystems make no guarantees.
 """
 
 import asyncio
