@@ -1,5 +1,7 @@
+import gc
 import sqlite3
 import sys
+import weakref
 from unittest.mock import MagicMock
 
 
@@ -38,6 +40,8 @@ from renai.cache.manager import (  # noqa: E402
     _encode_metadata_key,
     _encode_text_key,
     _get_db_connection,
+    _lock_for_root,
+    _root_locks,
     clear_all_cache,
     read_metadata_cache,
     read_text_cache,
@@ -985,3 +989,19 @@ class TestCacheClass:
 
     def test_instances_for_same_root_share_one_lock(self, tmp_path):
         assert Cache(tmp_path)._lock is Cache(tmp_path)._lock
+
+    def test_root_lock_registry_evicts_dead_roots(self, tmp_path):
+        lock = _lock_for_root(tmp_path / "one")
+        ref = weakref.ref(lock)
+
+        del lock
+        gc.collect()
+
+        assert ref() is None
+        assert len(_root_locks) == 0
+
+    def test_root_lock_registry_shares_lock_while_alive(self, tmp_path):
+        lock = _lock_for_root(tmp_path / "shared")
+        cache = Cache(tmp_path / "shared")
+
+        assert cache._lock is lock
