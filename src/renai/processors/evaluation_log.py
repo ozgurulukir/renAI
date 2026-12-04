@@ -3,6 +3,12 @@
 The buffer and its lock live on an :class:`EvaluationLog` instance rather than
 as module globals, so concurrent or repeated programmatic pipeline runs cannot
 inherit stale entries or share a lock bound to a dead event loop.
+
+Persistence contract: in-process serialization is via the per-loop/per-file
+write lock, and each flushed batch is appended as a single payload write, so
+rows of one batch never interleave with another process's batch on local
+filesystems. Cross-process ordering of batches is unspecified, and network
+filesystems make no guarantees.
 """
 
 import asyncio
@@ -103,9 +109,9 @@ class EvaluationLog:
         try:
 
             def _write() -> None:
+                payload = "".join(json.dumps(entry, ensure_ascii=False) + "\n" for entry in entries)
                 with self._log_file.open("a", encoding="utf-8") as f:
-                    for entry in entries:
-                        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+                    f.write(payload)
 
             await asyncio.to_thread(_write)
         except Exception as e:

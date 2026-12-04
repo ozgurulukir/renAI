@@ -9,6 +9,7 @@ and wires those pieces together.
 import asyncio
 import logging
 import threading
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -495,9 +496,17 @@ async def log_evaluation_result(
 ) -> None:
     """Deprecated compatibility shim; prefer a run-scoped ``EvaluationLog``.
 
-    Writes the row immediately so the historical public helper cannot leave
-    buffered state behind between runs.
+    Emits a :class:`DeprecationWarning` on every call and is scheduled for
+    removal in the next major release. It still writes the row immediately so
+    the historical public helper cannot leave buffered state behind between
+    runs.
     """
+    warnings.warn(
+        "log_evaluation_result is deprecated and will be removed in the next major "
+        "release; use a run-scoped EvaluationLog instead.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     log = EvaluationLog()
     await log.log(file_path, provider, model, metadata, error=error)
     await log.flush()

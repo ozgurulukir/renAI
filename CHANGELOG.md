@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Deprecated
+
+- `log_evaluation_result` now emits `DeprecationWarning` on every call; use a run-scoped `EvaluationLog` instead. The shim keeps its write-immediately behavior and is removed in the next major release (issue #332).
+
+### Changed
+
+- Evaluation-log batches are now written as a single payload per flush, so a batch cannot interleave with another process's batch on local filesystems; the concurrency contract is documented in `docs/CACHING_STRATEGY.md` (issue #334).
+
 ### Fixed
 
 - The per-root cache lock registry is now weak-valued, so locks for abandoned cache roots (e.g. per-test temporary directories) are collected instead of accumulating for the process lifetime. `Cache.read_metadata` regained typed `@overload`s so `pyright` narrows the result to the passed `model_class`, matching the module-level `read_metadata_cache` helper (issue #333).
