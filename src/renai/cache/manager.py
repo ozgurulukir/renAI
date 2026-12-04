@@ -5,6 +5,7 @@ import logging
 import shutil
 import sqlite3
 import threading
+import weakref
 from collections.abc import Generator
 from functools import lru_cache
 from pathlib import Path
@@ -20,8 +21,12 @@ logger = logging.getLogger(__name__)
 # Locks are shared per resolved cache root so two ``Cache`` instances pointing
 # at the same directory still serialize their SQLite operations. Instances for
 # different roots are independent, which is what lets tests construct isolated
-# caches without touching a single process-wide lock.
-_root_locks: dict[Path, threading.Lock] = {}
+# caches without touching a single process-wide lock. The registry is
+# weak-valued: an entry lives exactly as long as the last ``Cache`` instance
+# bound to that root (each instance holds the strong reference in
+# ``self._lock``), so locks for abandoned roots (e.g. per-test tmp_path
+# directories) are collected instead of accumulating for the process lifetime.
+_root_locks: weakref.WeakValueDictionary[Path, threading.Lock] = weakref.WeakValueDictionary()
 _root_locks_guard = threading.Lock()
 
 # The OCR debug directory is process-global, so clearing it must be serialized
@@ -606,6 +611,20 @@ class Cache:
                 logger.warning(f"Failed to write text cache {cache_key}: {e}")
                 return False
 
+    @overload
+    def read_metadata[V: BaseModel](
+        self,
+        key: MetadataCacheKey,
+        model_class: type[V],
+    ) -> tuple[V | None, CacheSource | None]: ...
+
+    @overload
+    def read_metadata(
+        self,
+        key: MetadataCacheKey,
+        model_class: None = None,
+    ) -> tuple[dict[str, Any] | None, CacheSource | None]: ...
+
     def read_metadata[V: BaseModel](
         self,
         key: MetadataCacheKey,
@@ -617,7 +636,9 @@ class Cache:
         ``model_class=None`` the raw dict is returned unvalidated (the reserved
         bookkeeping keys are still stripped). Validity judgments (rule
         signature, producing identity, version fingerprint) belong to the
-        middleware; this method only surfaces stored provenance (#247).
+        middleware; this method only surfaces stored provenance (#247). Type
+        narrowing of the result comes from the ``@overload``s above, mirroring
+        :func:`read_metadata_cache`.
         """
         with self._lock:
             cache_key = _encode_metadata_key(key)
