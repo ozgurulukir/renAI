@@ -215,11 +215,70 @@ async def test_eval_log_records_failures_and_producing_model():
 
 @pytest.mark.asyncio
 async def test_log_evaluation_result_shim_writes_immediately(tmp_path):
-    """The deprecated module helper still writes a row without a later flush."""
+    """The deprecated module helper warns and still writes without a later flush."""
     target = tmp_path / "legacy_eval.jsonl"
     with patch("renai.processors.evaluation_log.EVAL_LOG_FILE", target):
-        await orch.log_evaluation_result(Path("a.pdf"), "prov", "model", {"title": "A"})
+        with pytest.warns(DeprecationWarning):
+            await orch.log_evaluation_result(Path("a.pdf"), "prov", "model", {"title": "A"})
 
     lines = target.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1
     assert json.loads(lines[0])["file"] == "a.pdf"
+
+
+@pytest.mark.asyncio
+async def test_log_evaluation_result_emits_deprecation_warning(tmp_path):
+    """The shim emits DeprecationWarning but the row is still written immediately."""
+    target = tmp_path / "legacy_eval.jsonl"
+    with patch("renai.processors.evaluation_log.EVAL_LOG_FILE", target):
+        with pytest.warns(DeprecationWarning, match="deprecated"):
+            await orch.log_evaluation_result(Path("a.pdf"), "prov", "model", {"title": "A"})
+
+    lines = target.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    row = json.loads(lines[0])
+    assert row["file"] == "a.pdf"
+    assert row["provider"] == "prov"
+    assert row["model"] == "model"
+    assert row["metadata"] == {"title": "A"}
+    assert row["error"] is None
+
+
+@pytest.mark.asyncio
+async def test_flush_writes_batch_as_single_payload(tmp_path, monkeypatch):
+    """A flushed batch lands as one payload: N rows in buffer order, all valid JSON."""
+    log = EvaluationLog(log_file=tmp_path / "eval.jsonl")
+    for i in range(3):
+        error = "boom" if i == 0 else None
+        await log.log(Path(f"f{i}.pdf"), "prov", f"model-{i}", {"title": f"T{i}"}, error=error)
+
+    writes: list[str] = []
+    real_open = Path.open
+
+    def spy_open(self, *args, **kwargs):
+        handle = real_open(self, *args, **kwargs)
+        real_write = handle.write
+
+        def spy_write(data: str) -> int:
+            writes.append(data)
+            return real_write(data)
+
+        handle.write = spy_write
+        return handle
+
+    monkeypatch.setattr(Path, "open", spy_open)
+    await log.flush()
+
+    # The batch must land in exactly one f.write call (issue #334): the bytes
+    # are identical to per-row writes, but one syscall cannot interleave with
+    # another process's append on a local filesystem.
+    assert len(writes) == 1
+    assert writes[0].count("\n") == 3
+
+    lines = log.log_file.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 3
+    rows = [json.loads(line) for line in lines]
+    assert [row["file"] for row in rows] == ["f0.pdf", "f1.pdf", "f2.pdf"]
+    assert [row["model"] for row in rows] == ["model-0", "model-1", "model-2"]
+    assert [row["metadata"] for row in rows] == [{"title": "T0"}, {"title": "T1"}, {"title": "T2"}]
+    assert [row["error"] for row in rows] == ["boom", None, None]

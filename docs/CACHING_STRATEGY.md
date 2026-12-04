@@ -350,6 +350,15 @@ renai cache
 
 ---
 
+## Evaluation log concurrency contract
+
+- One process, one writer: all `EvaluationLog` instances pointed at the same file serialize batch writes through a per-event-loop, per-file write lock, so rows cannot interleave within one event loop. (Two event loops in one process get independent locks; the single buffered append below is what keeps their batches atomic.)
+- Each flushed batch is appended as a single buffered write (`O_APPEND`), so typically-sized batches never interleave with another process's batch on local filesystems. A batch larger than the write buffer (~8 KiB) may split into multiple `write(2)` calls and can interleave mid-batch; keep batches modest if you need the guarantee.
+- Cross-process batch ordering is unspecified; do not rely on row order across concurrent processes.
+- No guarantee on network filesystems (NFS/SMB): use one writer per evaluation log file there.
+
+---
+
 ## Changelog
 
 | Date       | Change                                                                              |
@@ -368,7 +377,8 @@ renai cache
 | 2026-11-26 | **#246**: Text keys carry the fallback mode and a fingerprint of text-affecting settings (`v2` grammar; old rows are natural misses). **#247**: Metadata rows carry a prompt/schema/app-version fingerprint and a signed global category list; `PRAGMA user_version` records the store schema. **#248**: `renai cache` resets a corrupt DB honestly, `VACUUM`s to reclaim space, derives the models.dev path from the cache root, and uses a short busy timeout. **#249**: Concurrent identical metadata requests share one underlying extraction call |
 | 2026-12-02 | **#324**: Documented the `text_cache_fingerprint_inputs()` requirement for custom OCR engines; added an end-to-end test proving OCR knobs reach the text-cache key |
 | 2026-12-02 | **#310**: Cache operations now live on a deep `Cache(cache_root)` object; the module-level functions delegate to it |
+| 2026-12-04 | **#334**: Evaluation-log batches are appended as a single payload write per flush; the concurrency contract is documented above |
 
 ## Status
 
-Last updated: 2026-12-02
+Last updated: 2026-12-04
