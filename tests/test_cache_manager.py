@@ -991,14 +991,17 @@ class TestCacheClass:
         assert Cache(tmp_path)._lock is Cache(tmp_path)._lock
 
     def test_root_lock_registry_evicts_dead_roots(self, tmp_path):
-        lock = _lock_for_root(tmp_path / "one")
+        key = (tmp_path / "one").resolve()
+        lock = _lock_for_root(key)
         ref = weakref.ref(lock)
 
         del lock
         gc.collect()
 
         assert ref() is None
-        assert len(_root_locks) == 0
+        # Assert the specific key, not a global empty registry: other tests'
+        # live locks (or retained tracebacks) may still hold entries here.
+        assert key not in _root_locks
 
     def test_root_lock_registry_shares_lock_while_alive(self, tmp_path):
         lock = _lock_for_root(tmp_path / "shared")
