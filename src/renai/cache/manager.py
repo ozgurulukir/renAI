@@ -895,13 +895,16 @@ def clear_all_cache(cache_dir: Path | None = None) -> dict[str, int]:
 def _reset_corrupt_db(cache_dir: Path) -> int:
     """Delete a corrupt ``cache.db`` (with sidecars) and recreate an empty store.
 
-    The caller holds the per-root lock from ``_lock_for_root(cache_dir)``.
-    Returns 1 on a successful reset, 0 when the corrupt files could not be
+    The caller holds the per-root lock from ``_lock_for_root(cache_dir)``; the
+    registry pop takes ``_stores_guard`` (per-root lock first, guard inside —
+    the same order as ``_get_db_connection``). Returns 1 on a successful
+    reset, 0 when the corrupt files could not be
     removed (the failure is reported honestly
     by the caller surfacing ``db_reset = 0``).
     """
     key = cache_dir.resolve()
-    store = _stores.pop(key, None)
+    with _stores_guard:
+        store = _stores.pop(key, None)
     if store is not None:
         store._close_quietly()
     removed = True
