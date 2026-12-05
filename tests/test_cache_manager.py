@@ -1,6 +1,7 @@
 import gc
 import sqlite3
 import sys
+import threading
 import weakref
 from unittest.mock import MagicMock
 
@@ -32,7 +33,9 @@ import logging  # noqa: E402
 from pathlib import Path  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
+import renai.cache.manager as cache_manager  # noqa: E402
 from renai.cache.manager import (  # noqa: E402
+    _MAX_ROOT_STORES,
     Cache,
     MetadataCacheKey,
     TextCacheKey,
@@ -42,6 +45,7 @@ from renai.cache.manager import (  # noqa: E402
     _get_db_connection,
     _lock_for_root,
     _root_locks,
+    _stores,
     clear_all_cache,
     read_metadata_cache,
     read_text_cache,
@@ -1008,3 +1012,119 @@ class TestCacheClass:
         cache = Cache(tmp_path / "shared")
 
         assert cache._lock is lock
+
+
+class TestStoreRegistry:
+    """The per-root store registry is LRU-bounded and closes safely (#337)."""
+
+    def test_abandoned_roots_do_not_accumulate_beyond_cap(self, tmp_path):
+        keys = []
+        for i in range(_MAX_ROOT_STORES + 3):
+            root = tmp_path / f"r{i}"
+            Cache(root).write_text(TextCacheKey(file_hash=f"h{i}"), "x")
+            keys.append(root.resolve())
+
+        assert len(_stores) == _MAX_ROOT_STORES
+        # Entries from other tests are strictly older, so the three oldest of
+        # ours are the ones evicted; assert specific keys, not global contents.
+        assert keys[0] not in _stores
+        assert keys[1] not in _stores
+        assert keys[2] not in _stores
+        assert keys[3] in _stores
+        assert keys[-1] in _stores
+
+    def test_evicted_store_connection_is_closed(self, tmp_path):
+        victim_root = tmp_path / "victim"
+        Cache(victim_root).write_text(TextCacheKey(file_hash="v"), "x")
+        victim_key = victim_root.resolve()
+        victim_store = _stores[victim_key]
+        assert victim_store._conn is not None
+
+        for i in range(_MAX_ROOT_STORES + 1):
+            Cache(tmp_path / "filler" / f"r{i}").write_text(TextCacheKey(file_hash=f"f{i}"), "x")
+
+        assert victim_key not in _stores
+        assert victim_store._conn is None
+
+    def test_hot_root_keeps_one_store_across_churn(self, tmp_path):
+        """A root in continuous use keeps a single stable store (perf 5fa879a)."""
+        hot_root = tmp_path / "hot"
+        hot_key = hot_root.resolve()
+        seen = []
+        for i in range(_MAX_ROOT_STORES + 2):
+            Cache(hot_root).write_text(TextCacheKey(file_hash=f"hot{i}"), "x")
+            Cache(tmp_path / "churn" / f"r{i}").write_text(TextCacheKey(file_hash=f"c{i}"), "x")
+            seen.append(_stores[hot_key])
+
+        assert hot_key in _stores
+        assert all(store is seen[0] for store in seen)
+
+    def test_eviction_waits_for_victim_root_lock(self, tmp_path):
+        """An evicted connection is closed only after in-flight work finishes."""
+        victim_root = tmp_path / "busy"
+        Cache(victim_root).write_text(TextCacheKey(file_hash="b"), "d")
+        victim_key = victim_root.resolve()
+        victim_store = _stores[victim_key]
+        # Grab the real lock before installing the tracing patch below.
+        victim_lock = _lock_for_root(victim_root)
+
+        close_attempted = threading.Event()
+        closed = threading.Event()
+        real_lock_for_root = _lock_for_root
+        real_close = cache_manager._CacheStore._close_quietly
+
+        def traced_lock_for_root(root):
+            if root == victim_key:
+                close_attempted.set()
+            return real_lock_for_root(root)
+
+        def traced_close(store_self):
+            real_close(store_self)
+            if store_self is victim_store:
+                closed.set()
+
+        def evict():
+            for i in range(_MAX_ROOT_STORES + 2):
+                root = tmp_path / "filler" / f"r{i}"
+                with _lock_for_root(root):
+                    _get_db_connection(root)
+
+        with (
+            patch.object(cache_manager, "_lock_for_root", traced_lock_for_root),
+            patch.object(cache_manager._CacheStore, "_close_quietly", traced_close),
+        ):
+            evictor = threading.Thread(target=evict, daemon=True)
+            with victim_lock:  # simulate an in-flight operation on the victim
+                evictor.start()
+                # The evictor reached the victim's close and is now blocked on
+                # the lock we hold; the connection must still be open.
+                assert close_attempted.wait(timeout=10)
+                assert not closed.is_set()
+                assert victim_store._conn is not None
+            assert closed.wait(timeout=10)
+
+        assert victim_key not in _stores
+        assert victim_store._conn is None
+
+    def test_concurrent_roots_stay_bounded_and_consistent(self, tmp_path):
+        errors: list[BaseException] = []
+
+        def worker(worker_id: int) -> None:
+            try:
+                for i in range(20):
+                    cache = Cache(tmp_path / f"w{worker_id}" / f"r{i % 5}")
+                    key = TextCacheKey(file_hash=f"w{worker_id}-{i}")
+                    assert cache.write_text(key, f"v{worker_id}-{i}") is True
+                    assert cache.read_text(key) == f"v{worker_id}-{i}"
+            except BaseException as e:
+                errors.append(e)
+
+        threads = [threading.Thread(target=worker, args=(w,)) for w in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+
+        assert not any(thread.is_alive() for thread in threads)
+        assert errors == []
+        assert len(_stores) <= _MAX_ROOT_STORES
