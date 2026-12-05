@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 import threading
 import weakref
+from collections import OrderedDict
 from collections.abc import Generator
 from functools import lru_cache
 from pathlib import Path
@@ -91,8 +92,25 @@ class _CacheStore:
             self._conn = None
 
 
-# One persistent store per resolved cache root for the life of the process.
-_stores: dict[Path, _CacheStore] = {}
+# One persistent store per resolved cache root. The registry is LRU-bounded
+# (#337): stores cannot be pinned by ``Cache`` instances, because the
+# module-level delegates (``read_text_cache`` etc.) construct throwaway
+# instances per call and the per-file production hot path (text extraction,
+# metadata middleware) relies on the connection staying open across calls —
+# exact instance-lifetime eviction would close and reopen the connection for
+# every file. Instead the registry keeps at most ``_MAX_ROOT_STORES`` entries;
+# every access moves its root to the MRU end and inserting beyond the cap
+# evicts the least-recently-used stores, so an abandoned root (e.g. a per-test
+# tmp_path directory) no longer pins an open SQLite connection for the whole
+# process lifetime. Eviction closes a victim only while holding the victim
+# root's per-root lock — the same lock every store user holds — so a
+# connection is never closed under an operation in flight.
+_stores: OrderedDict[Path, _CacheStore] = OrderedDict()
+_stores_guard = threading.Lock()
+
+# Upper bound on concurrently cached roots (and therefore open SQLite
+# connections); far above any real CLI/library workload's root fan-out.
+_MAX_ROOT_STORES = 64
 
 # Short busy timeout (seconds) for the SQLite connection so a foreign lock
 # cannot stall worker threads; see #248.
@@ -294,19 +312,52 @@ def _resolve_cache_dir(cache_dir: Path | None) -> Path:
     return CACHE_DIR if cache_dir is None else cache_dir
 
 
+def _pop_overflow_stores() -> list[tuple[Path, _CacheStore]]:
+    """Pop LRU stores beyond ``_MAX_ROOT_STORES``; caller holds ``_stores_guard``."""
+    victims: list[tuple[Path, _CacheStore]] = []
+    while len(_stores) > _MAX_ROOT_STORES:
+        victims.append(_stores.popitem(last=False))
+    return victims
+
+
+def _close_stores_under_root_lock(victims: list[tuple[Path, _CacheStore]]) -> None:
+    """Close evicted stores while holding each victim root's per-root lock.
+
+    Every store user holds that lock for the whole operation (the
+    ``_get_db_connection`` contract), so acquiring it first guarantees the
+    connection is never closed under an operation in flight (#337). Callers
+    must not hold ``_stores_guard`` here: ``_lock_for_root`` is an independent
+    lock and the per-root-lock holders take ``_stores_guard`` inside
+    ``_get_db_connection``, so overlapping the two would risk an ABBA deadlock.
+    """
+    for root, store in victims:
+        with _lock_for_root(root):
+            store._close_quietly()
+
+
 def _get_db_connection(db_dir: Path) -> contextlib.AbstractContextManager[sqlite3.Connection]:
     """Return the persistent-connection context manager for ``db_dir``.
 
     The connection is opened (secure dir, WAL, DDL, synchronous pragma) on
     first use and reused for every subsequent operation against the same
-    cache root. The caller must hold the per-root lock from
-    ``_lock_for_root(db_dir)``.
+    cache root. The registry is LRU-bounded (#337): the accessed root moves to
+    the MRU end and the oldest stores beyond ``_MAX_ROOT_STORES`` are evicted
+    (their connections closed under the victim root's per-root lock, so no
+    in-flight operation is interrupted). A root in active use is always at the
+    MRU end and never evicted by its own access.
+
+    The caller must hold the per-root lock from ``_lock_for_root(db_dir)``.
     """
     key = db_dir.resolve()
-    store = _stores.get(key)
-    if store is None:
-        store = _CacheStore(db_dir)
-        _stores[key] = store
+    with _stores_guard:
+        store = _stores.get(key)
+        if store is None:
+            store = _CacheStore(db_dir)
+            _stores[key] = store
+        else:
+            _stores.move_to_end(key)
+        victims = _pop_overflow_stores()
+    _close_stores_under_root_lock(victims)
     return store.connection()
 
 
@@ -844,13 +895,16 @@ def clear_all_cache(cache_dir: Path | None = None) -> dict[str, int]:
 def _reset_corrupt_db(cache_dir: Path) -> int:
     """Delete a corrupt ``cache.db`` (with sidecars) and recreate an empty store.
 
-    The caller holds the per-root lock from ``_lock_for_root(cache_dir)``.
-    Returns 1 on a successful reset, 0 when the corrupt files could not be
+    The caller holds the per-root lock from ``_lock_for_root(cache_dir)``; the
+    registry pop takes ``_stores_guard`` (per-root lock first, guard inside —
+    the same order as ``_get_db_connection``). Returns 1 on a successful
+    reset, 0 when the corrupt files could not be
     removed (the failure is reported honestly
     by the caller surfacing ``db_reset = 0``).
     """
     key = cache_dir.resolve()
-    store = _stores.pop(key, None)
+    with _stores_guard:
+        store = _stores.pop(key, None)
     if store is not None:
         store._close_quietly()
     removed = True

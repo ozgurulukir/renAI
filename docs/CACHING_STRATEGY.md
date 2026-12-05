@@ -290,6 +290,8 @@ from renai.cache import (
 
 `Cache(cache_root)` is the deep interface: SQLite connections, pruning, legacy-file fallback and corruption reset are private details, and instances rooted at different directories hold independent database and legacy-file state. `clear()` additionally sweeps the process-global OCR debug directory, which is serialized across instances. The module-level functions above are compatibility delegates that construct a `Cache` for the requested root; new library code should hold a `Cache` instance directly.
 
+The per-root SQLite connection registry is LRU-bounded (#337): at most 64 cache roots keep an open connection at any time. Every access moves its root to the most-recently-used end, so a root in continuous use keeps one stable connection, while abandoned roots (e.g. per-test temporary directories) are evicted once newer roots push them out of that window. Eviction closes a connection only while holding the evicted root's per-root lock, never under an operation in flight. Stores are deliberately not pinned by `Cache` instances: the module-level delegates construct throwaway instances per call, and the per-file hot path relies on the connection staying open across calls.
+
 `MetadataCacheKey.provider` / `.model` do not select or validate current rows; they exist so pre-provenance rows can still be found and validated. `CacheSource` carries `is_vision_doc`, `rule_signature`, `produced_by_provider`, and `produced_by_model`.
 
 ### Cache Middleware (`renai.cache.middleware`)

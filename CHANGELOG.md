@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The per-root SQLite connection store registry is now LRU-bounded at 64 roots, so abandoned cache roots (e.g. per-test temporary directories) no longer keep an open connection alive for the whole process lifetime (#337). A root in continuous use is always most-recently-used and keeps its single persistent connection; eviction closes a connection only while holding the evicted root's per-root lock, so no in-flight operation is interrupted.
 - The per-root cache lock registry is now weak-valued, so locks for abandoned cache roots (e.g. per-test temporary directories) are collected instead of accumulating for the process lifetime. `Cache.read_metadata` regained typed `@overload`s so `pyright` narrows the result to the passed `model_class`, matching the module-level `read_metadata_cache` helper (issue #333).
 
 ## [2.6.0] - 2026-12-02
