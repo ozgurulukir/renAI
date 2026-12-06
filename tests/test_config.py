@@ -24,6 +24,7 @@ from renai.config import (
     initialize_directories,
     load_eval_models,
 )
+from renai.models.schemas import ProcessingConfig
 
 
 class TestLoadCategories:
@@ -363,7 +364,7 @@ class TestDisplayWarnings:
         with patch("renai.config.app_settings.show_warnings", False):
             with patch("builtins.input", side_effect=EOFError):
                 with patch("renai.config.providers.logger.warning") as mock:
-                    display_warnings("rename", True)
+                    display_warnings("rename", True, ProcessingConfig())
                     mock.assert_not_called()
 
     def test_enabled_shown(self):
@@ -373,7 +374,7 @@ class TestDisplayWarnings:
         from renai.messages import cli as msg
 
         with patch("sys.stdin", _tty_stdin("\n")), patch("renai.cli.console.print") as mock:
-            display_warnings("rename", False)
+            display_warnings("rename", False, ProcessingConfig())
             assert mock.call_count == 2
             panel = mock.call_args_list[0][0][0]
             assert isinstance(panel, Panel)
@@ -386,7 +387,7 @@ class TestDisplayWarnings:
         from renai.messages import cli as msg
 
         with patch("sys.stdin", _tty_stdin("\n")), patch("renai.cli.console.print") as mock:
-            display_warnings("organize", False)
+            display_warnings("organize", False, ProcessingConfig())
             assert mock.call_count == 2
             panel = mock.call_args_list[0][0][0]
             assert isinstance(panel, Panel)
@@ -402,7 +403,7 @@ class TestDisplayWarnings:
         from renai.messages import cli as msg
 
         with patch("sys.stdin", _tty_stdin("\n")), patch("renai.cli.console.print") as mock:
-            display_warnings("rename", True)
+            display_warnings("rename", True, ProcessingConfig())
             assert mock.call_count == 2
             panel = mock.call_args_list[0][0][0]
             assert isinstance(panel, Panel)
@@ -416,7 +417,7 @@ class TestDisplayWarnings:
         with patch("sys.stdin", _tty_stdin_raises(KeyboardInterrupt)):
             with patch("renai.cli.console.print") as mock_print:
                 with pytest.raises(typer.Exit) as exc_info:
-                    display_warnings("rename", False)
+                    display_warnings("rename", False, ProcessingConfig())
                 assert exc_info.value.exit_code == 1
                 assert any(
                     "cancelled" in str(args).lower() for args, _ in mock_print.call_args_list
@@ -427,7 +428,7 @@ class TestDisplayWarnings:
         with patch("sys.stdin", _tty_stdin_raises(EOFError)):
             with patch("renai.cli.console.print") as mock_print:
                 with pytest.raises(typer.Exit) as exc_info:
-                    display_warnings("rename", False)
+                    display_warnings("rename", False, ProcessingConfig())
                 assert exc_info.value.exit_code == 1
                 assert any(
                     "cancelled" in str(args).lower() for args, _ in mock_print.call_args_list

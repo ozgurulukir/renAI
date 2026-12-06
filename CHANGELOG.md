@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The `process` vision-model guard now derives everything from the built `ProcessingConfig` (the documented SSoT): the `is_vision_required` predicate and the effective vision provider/model pair come from the config instead of being re-resolved from CLI flags. Consequence (accepted): configuration errors — including an invalid settings `fallback_mode` — now surface before the vision-guard abort.
+
+### Fixed
+
+- `process` no longer crashes with a raw `ValueError` traceback when `fallback_mode` in settings is invalid while a valid `--fallback-mode` CLI flag is given; it now shows the friendly setup-failed panel like other config errors.
+
 ### Deprecated
 
 - `log_evaluation_result` now emits `DeprecationWarning` on every call; use a run-scoped `EvaluationLog` instead. The shim keeps its write-immediately behavior and is removed in the next major release (issue #332).
