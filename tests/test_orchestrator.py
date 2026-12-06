@@ -11,8 +11,10 @@ from rich.table import Table
 
 from renai.models import ProcessingResult
 from renai.models.schemas import ProcessingConfig
+from renai.processors.benchmark import run_benchmark_mode
 from renai.processors.evaluation_log import EVAL_LOG_BATCH_SIZE, EvaluationLog
-from renai.processors.orchestrator import _run_benchmark_mode, run_evaluation_pipeline
+from renai.processors.orchestrator import console as orch_console, run_evaluation_pipeline
+from renai.processors.terminal_ui import print_final_summary
 
 
 class _ExplodingTracker(dict):
@@ -233,7 +235,9 @@ async def test_run_benchmark():
         patch("renai.processors.orchestrator.console.print") as mock_print,
         patch("time.perf_counter", _FakeClock(script=[0, 1, 0, 2, 0, 3, 0, 4])),
     ):
-        await _run_benchmark_mode(processor, file_paths, mock_status_display, mock_live)
+        await run_benchmark_mode(
+            processor, file_paths, mock_status_display, mock_live, console=orch_console
+        )
 
         # 4 extractors * 2 files = 8 extraction-only calls — no metadata path
         assert processor.benchmark_extract.call_count == 8
@@ -268,8 +272,13 @@ async def test_run_benchmark_limits_files_to_sample_count():
         patch("renai.processors.orchestrator.console.print"),
         patch("time.perf_counter", _FakeClock(script=[0, 1] * 4)),
     ):
-        await _run_benchmark_mode(
-            processor, file_paths, mock_status_display, mock_live, sample_count=2
+        await run_benchmark_mode(
+            processor,
+            file_paths,
+            mock_status_display,
+            mock_live,
+            console=orch_console,
+            sample_count=2,
         )
 
         # 4 extractors * 2 sampled files, not the full list of 5
@@ -293,7 +302,7 @@ async def test_run_evaluation_pipeline_success():
         with patch("renai.processors.orchestrator.run_pipeline", return_value=[]) as mock_run:
             with patch("renai.processors.orchestrator.console.print"):
                 with patch(
-                    "renai.processors.orchestrator._print_evaluation_summary"
+                    "renai.processors.orchestrator.print_evaluation_summary"
                 ) as mock_summary:
                     await run_evaluation_pipeline(Path.cwd(), provider_filter=None, workers=2)
 
@@ -306,7 +315,7 @@ async def test_run_evaluation_pipeline_success():
                     assert kwargs["config"].mode == "evaluate"
                     assert kwargs["config"].workers == 2
 
-                    mock_summary.assert_called_once_with({"openai/gpt-4": []})
+                    mock_summary.assert_called_once_with({"openai/gpt-4": []}, console=orch_console)
 
 
 @pytest.mark.asyncio
@@ -317,7 +326,6 @@ async def test_print_final_summary_organize():
 
     from renai.messages import orchestrator as orch_msg
     from renai.models import ProcessingResult
-    from renai.processors.orchestrator import _print_final_summary
 
     # Asymmetric counts (2 success / 1 failure) so a swapped or miscounted
     # tally cannot satisfy both assertions at once.
@@ -327,7 +335,7 @@ async def test_print_final_summary_organize():
         ProcessingResult(success=False, name="fail.pdf", error="error"),
     ]
     with patch("renai.processors.orchestrator.console.print") as mock_print:
-        _print_final_summary(results, is_dry_run=False)
+        print_final_summary(results, is_dry_run=False, console=orch_console)
 
         # The failure table (new) prints after the panel, so locate the panel
         # among the print calls instead of assuming it is the last one.
@@ -592,7 +600,7 @@ async def test_benchmark_sample_count_comes_from_config_not_settings():
     config = ProcessingConfig(mode="rename", benchmark=True, benchmark_sample_count=4)
 
     with (
-        patch.object(orch, "_run_benchmark_mode", new_callable=AsyncMock) as mock_bench,
+        patch.object(orch, "run_benchmark_mode", new_callable=AsyncMock) as mock_bench,
         patch.object(orch, "console", Console(width=200)),
     ):
         results = await orch._execute_processing_loop(processor, file_paths, "openai", None, config)
