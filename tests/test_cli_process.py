@@ -28,7 +28,7 @@ def test_process_cmd_nonexistent_directory():
                 extraction_pages=5,
                 recursive=False,
                 update_metadata=False,
-                fallback_mode=FallbackMode.NONE,
+                fallback_mode=FallbackMode.OCR,
                 move_scan_failures=False,
                 rename_images=False,
                 exif=False,
@@ -315,7 +315,7 @@ def test_check_vision_model_guard_non_vision_model_aborts():
         with pytest.raises(typer.Exit) as exc_info:
             check_vision_model_guard(
                 _config_for_guard(
-                    fallback_mode=FallbackMode.NONE, rename_images=True, vision_model="llama3-text"
+                    fallback_mode=FallbackMode.OCR, rename_images=True, vision_model="llama3-text"
                 ),
             )
         assert exc_info.value.exit_code == 1
@@ -439,3 +439,25 @@ def test_process_cmd_config_error_precedes_vision_guard(tmp_path):
         # The config-validation message wins over the vision-guard abort text.
         assert "fallback_mode" in printed
         assert "none, ocr, vision, move" in printed
+
+
+def test_process_cmd_unrelated_config_valueerror_not_mislabeled(tmp_path):
+    """A ValueError from config construction that is NOT about fallback_mode
+    must render its own message, not the fallback-mode remediation text."""
+    with (
+        patch("renai.cli.console") as mock_console,
+        patch(
+            "renai.models.schemas.ProcessingConfig.from_app_settings",
+            side_effect=ValueError("boom: bad crop setting"),
+        ),
+    ):
+        with pytest.raises(typer.Exit) as exc_info:
+            process_cmd(
+                directory=str(tmp_path),
+                mode="rename",
+                fallback_mode=FallbackMode.OCR,
+            )
+        assert exc_info.value.exit_code == 1
+        printed = str(mock_console.print.call_args_list[0][0][0])
+        assert "boom: bad crop setting" in printed
+        assert "none, ocr, vision, move" not in printed

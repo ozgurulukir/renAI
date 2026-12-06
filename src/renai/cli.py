@@ -599,11 +599,14 @@ def process_cmd(
         # from_app_settings derives FallbackMode(settings.fallback_mode) eagerly,
         # so an invalid settings string can surface here (e.g. with a valid CLI
         # --fallback-mode flag overriding it) instead of in the resolution above.
-        console.print(
-            msg.Error.SETUP_FAILED.format(
-                escape(orch_msg.Error.INVALID_FALLBACK_MODE.format(app_settings.fallback_mode))
-            )
-        )
+        # Only label it as a fallback-mode problem when the error names it;
+        # otherwise show the raw error so an unrelated ValueError isn't mislabeled.
+        err_text = str(err) or repr(err)
+        if "fallbackmode" in err_text.lower():
+            detail = orch_msg.Error.INVALID_FALLBACK_MODE.format(app_settings.fallback_mode)
+        else:
+            detail = err_text
+        console.print(msg.Error.SETUP_FAILED.format(escape(detail)))
         raise typer.Exit(code=1) from err
 
     # Check Vision Model Guard before running pipeline — now a pure function of
