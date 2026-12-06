@@ -656,7 +656,9 @@ def test_extract_retry_after_seconds_invalid_or_missing():
     import httpx
     from openai import RateLimitError
 
-    from renai.engines.llm import _extract_retry_after_seconds
+    from renai.engines.llm_transport import (
+        extract_retry_after_seconds as _extract_retry_after_seconds,
+    )
 
     req = httpx.Request("POST", "https://api.openai.com")
     missing = RateLimitError("429", response=httpx.Response(429, request=req), body=None)
@@ -715,7 +717,7 @@ class TestExifDateFiltering:
     """LLM responses must never supply exif_date; only real EXIF may (#251)."""
 
     def test_filter_model_fields_drops_exif_date(self):
-        from renai.engines.llm import _filter_model_fields
+        from renai.engines.metadata_validator import filter_model_fields as _filter_model_fields
         from renai.models.schemas import ImageMetadata
 
         raw = {"description": "A sunset", "title": "Test", "exif_date": "1999-01-01"}
