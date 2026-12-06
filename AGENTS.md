@@ -91,7 +91,7 @@ Formatting, Ruff rule selection, and Pyright settings live in `pyproject.toml` a
 - **Root-boundary checks**: Always route moves/copies through `safe_move_file` / `safe_copy_file` (`file_ops/operations.py`), which enforce `ensure_within_root` before dry-run or physical I/O.
 - **Symlink & size guards**: `TextExtractor` skips symlinks and caps Office files at 50 MiB; `VisualProcessor` caps vision images at 50 MiB.
 - **Secrets & atomic writes**: `ProviderSettings.__repr_args__` redacts `*_api_key` fields; `setup.py` writes `secrets.toml` via `tempfile.mkstemp` with `0o600` permissions; `ensure_secure_dir()` secures app directories.
-- **Prompt injection defense**: `LLMEngine._neutralise_closing_tags` defuses embedded `</document_content>` and `</initial_metadata>` sequences before prompt wrapping.
+- **Prompt injection defense**: `neutralise_closing_tags` (`engines/prompts.py`) defuses embedded `</document_content>` and `</initial_metadata>` sequences before prompt wrapping.
 - **External executables**: `OCREngine._validate_mutool` resolves and validates the `mutool` executable before spawning `PageRenderer` subprocesses.
 
 ## Build and CI
