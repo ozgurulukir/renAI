@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 import typer
 from PIL import Image
+from rich.console import Console
 from typer.testing import CliRunner
 
 from renai.cli import _build_processing_config, _validate_cli_flags, app
@@ -16,7 +17,7 @@ from renai.engines.ocr import OCREngine
 from renai.file_ops.operations import resolve_target_destination, safe_move_file
 from renai.models import ProcessingResult
 from renai.models.schemas import FallbackMode, ProcessingConfig
-from renai.processors.orchestrator import _print_final_summary
+from renai.processors.terminal_ui import print_final_summary
 
 runner = CliRunner()
 
@@ -164,10 +165,10 @@ class TestOCREngineRefactoring:
 
 
 class TestOrchestratorDryRunSummary:
-    """Test dry-run table rendering in orchestrator.py."""
+    """Test dry-run table rendering via terminal_ui.print_final_summary."""
 
     def test_print_final_summary_dry_run(self, capsys):
-        """Test _print_final_summary handles dry_run=True with preview table."""
+        """Test print_final_summary handles dry_run=True with preview table."""
         results = [
             ProcessingResult(
                 success=True,
@@ -181,6 +182,7 @@ class TestOrchestratorDryRunSummary:
                 error="Extraction error",
             ),
         ]
-        _print_final_summary(results, is_dry_run=True)
+        console = Console()
+        print_final_summary(results, is_dry_run=True, console=console)
         captured = capsys.readouterr()
         assert "Dry-Run" in captured.out or "SUMMARY" in captured.out

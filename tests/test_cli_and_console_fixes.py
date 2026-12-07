@@ -18,13 +18,14 @@ from renai.file_ops.operations import record_undo_entry, undo_last_operation
 from renai.logging_config import handle_unhandled_exception, install_excepthook
 from renai.models import ProcessingResult
 from renai.models.schemas import ProcessingConfig
+from renai.processors.benchmark import run_benchmark_mode
 from renai.processors.orchestrator import (
     StatusDisplay,
-    _print_evaluation_summary,
-    _run_benchmark_mode,
+    console as orch_console,
     run_evaluation_pipeline,
     setup_engines,
 )
+from renai.processors.terminal_ui import print_evaluation_summary
 
 runner = CliRunner()
 
@@ -168,11 +169,12 @@ async def test_benchmark_mode_advances_progress_and_resets_counters():
         patch("renai.processors.orchestrator.console.print"),
         patch("time.perf_counter", side_effect=[0, 1] * 4),
     ):
-        await _run_benchmark_mode(
+        await run_benchmark_mode(
             processor,
             file_paths,
             status_display,
             mock_live,
+            console=orch_console,
             progress=progress,
             main_task=main_task,
         )
@@ -202,7 +204,7 @@ def test_evaluation_summary_preserves_error_style_and_escapes_filename():
             printed_tables.append(args[0])
 
     with patch("renai.processors.orchestrator.console.print", side_effect=capture_print):
-        _print_evaluation_summary({"openai/gpt-4": [res]})
+        print_evaluation_summary({"openai/gpt-4": [res]}, console=orch_console)
 
     assert len(printed_tables) == 1
     table = printed_tables[0]
@@ -234,7 +236,7 @@ async def test_evaluation_pipeline_isolates_configuration_error_per_target(tmp_p
             return_value=[("broken", "m1"), ("openai", "gpt-4")],
         ),
         patch("renai.processors.orchestrator.run_pipeline", side_effect=fake_run_pipeline),
-        patch("renai.processors.orchestrator._print_evaluation_summary") as mock_summary,
+        patch("renai.processors.orchestrator.print_evaluation_summary") as mock_summary,
         patch("renai.processors.orchestrator.console.print"),
     ):
         await run_evaluation_pipeline(tmp_path, workers=2)

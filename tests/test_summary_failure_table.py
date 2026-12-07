@@ -17,6 +17,7 @@ import renai.processors.orchestrator as orch
 from renai import cli
 from renai.models import ProcessingResult
 from renai.models.schemas import ProcessingConfig
+from renai.processors.terminal_ui import print_final_summary
 
 # ---------------------------------------------------------------------------
 # Summary failure table
@@ -37,7 +38,7 @@ def test_summary_shows_failure_table_on_errors():
     ]
 
     with patch.object(orch, "console", Console(record=True, width=200)) as patched:
-        orch._print_final_summary(results, is_dry_run=False)
+        print_final_summary(results, is_dry_run=False, console=patched)
         exported = patched.export_text()
 
     assert "Failed Files" in exported
@@ -50,7 +51,7 @@ def test_summary_omits_failure_table_when_all_success():
     results = [ProcessingResult(success=True, file_path=Path("a.epub"), original_name="a.epub")]
 
     with patch.object(orch, "console", Console(record=True, width=200)) as patched:
-        orch._print_final_summary(results, is_dry_run=False)
+        print_final_summary(results, is_dry_run=False, console=patched)
         exported = patched.export_text()
 
     assert "Failed Files" not in exported
@@ -69,7 +70,7 @@ def test_summary_omits_failure_table_in_dry_run():
     ]
 
     with patch.object(orch, "console", Console(record=True, width=200)) as patched:
-        orch._print_final_summary(results, is_dry_run=True)
+        print_final_summary(results, is_dry_run=True, console=patched)
         exported = patched.export_text()
 
     assert "Failed Files" not in exported
@@ -99,7 +100,7 @@ def test_summary_dry_run_table_renders_message_keys():
     ]
 
     with patch.object(orch, "console", Console(record=True, width=200)) as patched:
-        orch._print_final_summary(results, is_dry_run=True)
+        print_final_summary(results, is_dry_run=True, console=patched)
         exported = patched.export_text()
 
     def plain(text: str) -> str:
@@ -130,7 +131,7 @@ def test_summary_failure_table_truncates_long_error():
     ]
 
     with patch.object(orch, "console", Console(record=True, width=200)) as patched:
-        orch._print_final_summary(results, is_dry_run=False)
+        print_final_summary(results, is_dry_run=False, console=patched)
         exported = patched.export_text()
 
     assert "truncated" in exported
@@ -150,7 +151,9 @@ def test_summary_failure_table_collapses_whitespace_and_is_markup_safe():
     ]
 
     with patch.object(orch, "console", Console(record=True, width=200)) as patched:
-        orch._print_final_summary(results, is_dry_run=False)  # must not raise MarkupError
+        print_final_summary(
+            results, is_dry_run=False, console=patched
+        )  # must not raise MarkupError
         exported = patched.export_text()
 
     assert "[draft] a.epub" in exported

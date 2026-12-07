@@ -20,7 +20,6 @@ from rich.progress import (
     BarColumn,
     Progress,
     SpinnerColumn,
-    TaskID,
     TaskProgressColumn,
     TextColumn,
     TimeRemainingColumn,
@@ -44,9 +43,14 @@ from renai.logging_config import paused_console_logging
 from renai.messages import orchestrator as orch_msg
 from renai.models import ProcessingResult
 from renai.models.schemas import FallbackMode, ProcessingConfig
+from renai.processors.benchmark import run_benchmark_mode
 from renai.processors.book import BookProcessor
 from renai.processors.evaluation_log import EvaluationLog
-from renai.processors.terminal_ui import StatusDisplay
+from renai.processors.terminal_ui import (
+    StatusDisplay,
+    print_evaluation_summary,
+    print_final_summary,
+)
 from renai.utils.rate_limiter import AsyncRateLimiter
 
 logger = logging.getLogger(__name__)
@@ -283,11 +287,12 @@ async def _execute_processing_loop(
         ) as live,
     ):
         if config.benchmark:
-            await _run_benchmark_mode(
+            await run_benchmark_mode(
                 processor,
                 file_paths,
                 status_display,
                 live,
+                console=console,
                 progress=progress,
                 main_task=main_task,
                 sample_count=config.benchmark_sample_count,
@@ -439,7 +444,7 @@ async def run_pipeline(
 
         # 4. Final Summary Card (Static, will stay in terminal history)
         if not config.benchmark and results:
-            _print_final_summary(results, is_dry_run=config.dry_run)
+            print_final_summary(results, config.dry_run, console=console)
 
         return results
     finally:
@@ -447,44 +452,6 @@ async def run_pipeline(
         # disk even on KeyboardInterrupt or an unexpected mid-loop error.
         await eval_log.flush()
         await _close_llm_engines(processor)
-
-
-def _print_final_summary(results: list[ProcessingResult], is_dry_run: bool = False) -> None:
-    """Compatibility wrapper: render with the orchestrator's single console."""
-    from renai.processors.terminal_ui import print_final_summary
-
-    print_final_summary(results, is_dry_run, console=console)
-
-
-def _print_evaluation_summary(all_eval_results: dict[str, list[ProcessingResult]]) -> None:
-    """Compatibility wrapper: render with the orchestrator's single console."""
-    from renai.processors.terminal_ui import print_evaluation_summary
-
-    print_evaluation_summary(all_eval_results, console=console)
-
-
-async def _run_benchmark_mode(
-    processor: BookProcessor,
-    file_paths: list[Path],
-    status_display: StatusDisplay,
-    live: Live,
-    progress: Progress | None = None,
-    main_task: TaskID | None = None,
-    sample_count: int = 3,
-) -> None:
-    """Compatibility wrapper for the extracted benchmark module."""
-    from renai.processors.benchmark import run_benchmark_mode
-
-    await run_benchmark_mode(
-        processor,
-        file_paths,
-        status_display,
-        live,
-        console=console,
-        progress=progress,
-        main_task=main_task,
-        sample_count=sample_count,
-    )
 
 
 async def log_evaluation_result(
@@ -564,7 +531,7 @@ async def run_evaluation_pipeline(
         all_eval_results[f"{provider}/{model_name}"] = results
         console.print(orch_msg.Eval.RESULTS_LOGGED.format(escape(str(EVAL_LOG_FILE))))
 
-    _print_evaluation_summary(all_eval_results)
+    print_evaluation_summary(all_eval_results, console=console)
 
 
 def _resolve_target_models(provider_filter: str | None) -> list[tuple[str, str]]:

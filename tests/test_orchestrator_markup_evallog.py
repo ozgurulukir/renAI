@@ -13,6 +13,7 @@ import renai.processors.orchestrator as orch
 from renai.models import ProcessingResult
 from renai.models.schemas import FallbackMode, ProcessingConfig
 from renai.processors.evaluation_log import EvaluationLog
+from renai.processors.terminal_ui import print_evaluation_summary, print_final_summary
 
 # ---------------------------------------------------------------------------
 # Markup safety: dynamic strings must render verbatim, never raise MarkupError
@@ -64,7 +65,7 @@ def test_dry_run_summary_error_with_markup_is_safe(tmp_path):
     ]
 
     with patch.object(orch, "console", Console(record=True, width=200)) as patched:
-        orch._print_final_summary(results, is_dry_run=True)
+        print_final_summary(results, is_dry_run=True, console=patched)
         exported = patched.export_text()
 
     assert "[/oops] extraction failed" in exported
@@ -86,7 +87,7 @@ def test_evaluation_summary_dynamic_strings_are_safe():
     }
 
     with patch.object(orch, "console", Console(record=True, width=200)) as patched:
-        orch._print_evaluation_summary(all_results)
+        print_evaluation_summary(all_results, console=patched)
         exported = patched.export_text()
 
     assert "[draft] book.pdf" in exported
