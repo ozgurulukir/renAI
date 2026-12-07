@@ -21,16 +21,8 @@ from ..exceptions import LLMError
 from ..models.schemas import BaseMetadata, BookMetadata, ImageMetadata
 from ..utils.rate_limiter import AsyncRateLimiter
 from . import json_repair, prompts
-from .llm_transport import (
-    LLMTransport,
-    classify_llm_error,
-    extract_retry_after_seconds,
-)
-from .metadata_validator import (
-    MetadataValidator,
-    filter_model_fields,
-    merge_refined_metadata,
-)
+from .llm_transport import LLMTransport
+from .metadata_validator import MetadataValidator, merge_refined_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -40,17 +32,6 @@ T = TypeVar("T", bound=BaseMetadata)
 def _current_rate_limit_error() -> type[Exception]:
     """Resolve the rate-limit error class at call time (patchable seam)."""
     return RateLimitError
-
-
-# Backward-compatible module-level names. These preserve imports for library
-# callers; they are not patch seams, because the extracted modules call their
-# own implementations.
-_extract_retry_after_seconds = extract_retry_after_seconds
-_filter_model_fields = filter_model_fields
-_neutralise_closing_tags = prompts.neutralise_closing_tags
-_classify_llm_error = classify_llm_error
-_merge_refined_metadata = merge_refined_metadata
-_is_placeholder_value = prompts.is_placeholder_value
 
 
 @dataclass(frozen=True)
@@ -173,9 +154,6 @@ class LLMEngine:
         """Load all prompt templates from the prompts directory."""
         self._templates = prompts.load_all_templates(self.prompts_dir)
         return self._templates
-
-    def _format_category_table(self, categories: dict[str, list]) -> str:
-        return prompts.format_category_table(categories)
 
     def _get_system_role(
         self,
@@ -423,10 +401,6 @@ class LLMEngine:
 
     def _prepare_completion_headers(self) -> dict[str, str] | None:
         return self._transport.prepare_headers()
-
-    @staticmethod
-    def _strip_trailing_commas(content: str) -> str:
-        return json_repair.strip_trailing_commas(content)
 
     @classmethod
     def _try_repair_json(cls, content: str) -> str | None:
