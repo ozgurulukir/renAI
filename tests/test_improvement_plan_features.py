@@ -165,7 +165,7 @@ class TestOCREngineRefactoring:
 
 
 class TestOrchestratorDryRunSummary:
-    """Test dry-run table rendering in orchestrator.py."""
+    """Test dry-run table rendering via terminal_ui.print_final_summary."""
 
     def test_print_final_summary_dry_run(self, capsys):
         """Test print_final_summary handles dry_run=True with preview table."""
