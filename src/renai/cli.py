@@ -144,12 +144,9 @@ def handle_clear_cache() -> None:
 def display_warnings(
     mode: str,
     recursive: bool,
-    fallback_mode: FallbackMode | None = None,
-    rename_images: bool = False,
-    dry_run: bool = False,
+    config: ProcessingConfig,
     *,
-    vision_provider: str | None = None,
-    vision_model: str | None = None,
+    dry_run: bool = False,
 ) -> None:
     """Display contextual warnings to the user before processing."""
     if not app_settings.show_warnings or dry_run:
@@ -176,11 +173,11 @@ def display_warnings(
     # above already aborts on an unsupported vision model, so this row only
     # warns when the catalog lookup failed at guard time — and it must name
     # the model that will actually run vision, including CLI overrides.
-    if fallback_mode == FallbackMode.VISION or rename_images:
+    if config.is_vision_required:
         from renai.config import get_effective_vision_model, get_effective_vision_provider
 
-        eff_v_provider = vision_provider or get_effective_vision_provider()
-        effective_vision_model = vision_model or get_effective_vision_model(eff_v_provider)
+        eff_v_provider = config.vision_provider or get_effective_vision_provider()
+        effective_vision_model = config.vision_model or get_effective_vision_model(eff_v_provider)
         if effective_vision_model:
             vision_ok = _vision_support_for(effective_vision_model)
             if vision_ok is False:
@@ -269,25 +266,23 @@ def _build_processing_config(**kwargs: Any) -> ProcessingConfig:
     return ProcessingConfig.from_app_settings(**kwargs)
 
 
-def check_vision_model_guard(
-    fallback_mode: FallbackMode,
-    rename_images: bool,
-    vision_provider: str | None = None,
-    vision_model: str | None = None,
-) -> None:
+def check_vision_model_guard(config: ProcessingConfig) -> None:
     """Validate vision model configuration before processing starts.
 
     If vision operations are requested, display a clear warning/info panel
     and abort execution if a valid vision model is not configured.
+
+    Derives everything from the built ``ProcessingConfig`` so the CLI guard
+    and the pipeline share a single resolution path (``is_vision_required``,
+    ``vision_provider`` / ``vision_model`` with effective fallbacks).
     """
-    is_vision_needed = fallback_mode == FallbackMode.VISION or rename_images
-    if not is_vision_needed:
+    if not config.is_vision_required:
         return
 
     from renai.config import get_effective_vision_model, get_effective_vision_provider
 
-    eff_v_provider = vision_provider or get_effective_vision_provider()
-    eff_v_model = vision_model or get_effective_vision_model(eff_v_provider)
+    eff_v_provider = config.vision_provider or get_effective_vision_provider()
+    eff_v_model = config.vision_model or get_effective_vision_model(eff_v_provider)
 
     if not eff_v_model:
         _display_vision_missing_error(msg.Error.VISION_REASON_NOT_CONFIGURED)
@@ -535,13 +530,6 @@ def process_cmd(
     resolved_provider = provider if provider is not None else app_settings.provider
     resolved_model = model if model is not None else app_settings.model
     resolved_recursive = recursive if recursive is not None else app_settings.recursive
-    resolved_rename_images = (
-        rename_images if rename_images is not None else app_settings.rename_images
-    )
-    resolved_vision_provider = (
-        vision_provider if vision_provider is not None else app_settings.vision_provider
-    )
-    resolved_vision_model = vision_model if vision_model is not None else app_settings.vision_model
 
     # An invalid settings.toml must stop the run with a clear message naming the
     # offending field instead of silently continuing on factory defaults.
@@ -566,11 +554,6 @@ def process_cmd(
         raise typer.Exit(code=1) from err
     root_dir = Path(directory).resolve()
     _validate_cli_flags(root_dir, fallback_mode)
-
-    # Check Vision Model Guard before running pipeline
-    check_vision_model_guard(
-        final_fallback, resolved_rename_images, resolved_vision_provider, resolved_vision_model
-    )
 
     overrides: dict[str, Any] = {
         "mode": mode,
@@ -612,17 +595,27 @@ def process_cmd(
             detail = str(exc)
         console.print(msg.Error.SETUP_FAILED.format(escape(detail)))
         raise typer.Exit(code=1) from None
+    except ValueError as err:
+        # from_app_settings derives FallbackMode(settings.fallback_mode) eagerly,
+        # so an invalid settings string can surface here (e.g. with a valid CLI
+        # --fallback-mode flag overriding it) instead of in the resolution above.
+        # Only label it as a fallback-mode problem when the error names it;
+        # otherwise show the raw error so an unrelated ValueError isn't mislabeled.
+        err_text = str(err) or repr(err)
+        if "fallbackmode" in err_text.lower():
+            detail = orch_msg.Error.INVALID_FALLBACK_MODE.format(app_settings.fallback_mode)
+        else:
+            detail = err_text
+        console.print(msg.Error.SETUP_FAILED.format(escape(detail)))
+        raise typer.Exit(code=1) from err
+
+    # Check Vision Model Guard before running pipeline — now a pure function of
+    # the built config, so malformed settings fail here first (accepted
+    # precedence change: config validation errors precede the guard abort).
+    check_vision_model_guard(config)
 
     _print_process_header(root_dir, mode, resolved_provider, resolved_model)
-    display_warnings(
-        mode,
-        resolved_recursive,
-        final_fallback,
-        resolved_rename_images,
-        dry_run=dry_run,
-        vision_provider=resolved_vision_provider,
-        vision_model=resolved_vision_model,
-    )
+    display_warnings(mode, resolved_recursive, config, dry_run=dry_run)
     _run_process_pipeline(config, root_dir, resolved_provider, resolved_model)
 
 

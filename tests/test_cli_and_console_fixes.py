@@ -92,7 +92,7 @@ def test_process_cmd_keyboard_interrupt_mid_batch_prints_undo_hint(tmp_path):
 
 def test_display_warnings_skips_panel_on_dry_run():
     with patch("renai.cli.console.print") as mock_print:
-        display_warnings("rename", recursive=True, dry_run=True)
+        display_warnings("rename", recursive=True, dry_run=True, config=ProcessingConfig())
         mock_print.assert_not_called()
 
 

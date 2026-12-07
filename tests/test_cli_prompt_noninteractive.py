@@ -16,7 +16,7 @@ import typer
 
 import renai.cli as cli_module
 from renai.cli import process_cmd
-from renai.models.schemas import FallbackMode
+from renai.models.schemas import FallbackMode, ProcessingConfig
 
 
 class _FakeStdin(io.StringIO):
@@ -56,7 +56,7 @@ def test_display_warnings_non_tty_skips_prompt_and_proceeds():
         patch("sys.stdin", _FakeStdin("", tty=False)),
         patch("builtins.input") as mock_input,
     ):
-        cli_module.display_warnings("rename", recursive=False)
+        cli_module.display_warnings("rename", recursive=False, config=ProcessingConfig())
 
     mock_input.assert_not_called()
 
@@ -68,7 +68,7 @@ def test_display_warnings_tty_enter_proceeds():
         patch("sys.stdin", _FakeStdin("\n", tty=True)),
     ):
         # Enter (empty answer) must proceed without raising.
-        cli_module.display_warnings("rename", recursive=False)
+        cli_module.display_warnings("rename", recursive=False, config=ProcessingConfig())
 
 
 @pytest.mark.parametrize("answer", ["n", "no", "q", "stop"])
@@ -79,7 +79,7 @@ def test_display_warnings_tty_other_answer_cancels_nonzero(answer):
         patch("sys.stdin", _FakeStdin(f"{answer}\n", tty=True)),
         pytest.raises(typer.Exit) as exc_info,
     ):
-        cli_module.display_warnings("rename", recursive=False)
+        cli_module.display_warnings("rename", recursive=False, config=ProcessingConfig())
 
     assert exc_info.value.exit_code == 1
 
@@ -91,7 +91,7 @@ def test_display_warnings_tty_eof_cancels_nonzero():
         patch("sys.stdin", _FakeStdin("", tty=True)),
         pytest.raises(typer.Exit) as exc_info,
     ):
-        cli_module.display_warnings("rename", recursive=False)
+        cli_module.display_warnings("rename", recursive=False, config=ProcessingConfig())
 
     assert exc_info.value.exit_code == 1
 

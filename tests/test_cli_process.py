@@ -5,7 +5,7 @@ import pytest
 import typer
 
 from renai.cli import display_warnings, process_cmd
-from renai.models.schemas import FallbackMode
+from renai.models.schemas import FallbackMode, ProcessingConfig
 
 
 def test_process_cmd_nonexistent_directory():
@@ -28,7 +28,7 @@ def test_process_cmd_nonexistent_directory():
                 extraction_pages=5,
                 recursive=False,
                 update_metadata=False,
-                fallback_mode=FallbackMode.NONE,
+                fallback_mode=FallbackMode.OCR,
                 move_scan_failures=False,
                 rename_images=False,
                 exif=False,
@@ -76,17 +76,16 @@ def test_process_cmd_success(tmp_path):
         )
 
         assert mock_header.call_count == 1
-        # display_warnings takes the pipeline-behavior flags plus the resolved
-        # vision provider/model so its warning names the model that will run.
-        mock_warnings.assert_called_once_with(
-            "rename",
-            True,
-            FallbackMode.OCR,
-            True,
-            dry_run=False,
-            vision_provider=None,
-            vision_model=None,
-        )
+        # display_warnings takes the built ProcessingConfig (the SSoT) so its
+        # warning names the model that will actually run vision.
+        mock_warnings.assert_called_once()
+        warn_args = mock_warnings.call_args[0]
+        assert warn_args[0] == "rename"
+        assert warn_args[1] is True
+        warn_config = warn_args[2]
+        assert warn_config.fallback_mode == FallbackMode.OCR
+        assert warn_config.rename_images is True
+        assert warn_config.is_vision_required is True
         assert mock_run_pipeline.call_count == 1
 
         # Verify passed arguments
@@ -109,20 +108,19 @@ def test_process_cmd_success(tmp_path):
 
 def test_display_warnings_uses_resolved_vision_override():
     """The vision warning must validate the model that will actually run,
-    including --vision-model / --vision-provider overrides."""
+    including --vision-model / --vision-provider overrides (carried on the config)."""
+    config = ProcessingConfig(
+        fallback_mode=FallbackMode.VISION,
+        vision_provider="custom",
+        vision_model="custom-vision-model",
+    )
     with (
         patch("renai.cli.app_settings.show_warnings", True),
         patch("renai.cli._vision_support_for", return_value=False) as mock_support,
         patch("renai.cli.console.print"),
         patch("sys.stdin.isatty", return_value=False),
     ):
-        display_warnings(
-            "rename",
-            False,
-            FallbackMode.VISION,
-            vision_provider="custom",
-            vision_model="custom-vision-model",
-        )
+        display_warnings("rename", False, config)
 
     mock_support.assert_called_once_with("custom-vision-model")
 
@@ -286,6 +284,11 @@ def test_process_cmd_settings_none_fallback_is_accepted(tmp_path):
         assert config.fallback_mode == FallbackMode.NONE
 
 
+def _config_for_guard(**overrides):
+    """Build a minimal ProcessingConfig for the guard as a pure function."""
+    return ProcessingConfig(**overrides)
+
+
 def test_check_vision_model_guard_missing_model_aborts():
     from renai.cli import check_vision_model_guard
 
@@ -295,8 +298,7 @@ def test_check_vision_model_guard_missing_model_aborts():
     ):
         with pytest.raises(typer.Exit) as exc_info:
             check_vision_model_guard(
-                fallback_mode=FallbackMode.VISION,
-                rename_images=False,
+                _config_for_guard(fallback_mode=FallbackMode.VISION),
             )
         assert exc_info.value.exit_code == 1
         assert mock_print.call_count == 1
@@ -312,12 +314,42 @@ def test_check_vision_model_guard_non_vision_model_aborts():
     ):
         with pytest.raises(typer.Exit) as exc_info:
             check_vision_model_guard(
-                fallback_mode=FallbackMode.NONE,
-                rename_images=True,
-                vision_model="llama3-text",
+                _config_for_guard(
+                    fallback_mode=FallbackMode.OCR, rename_images=True, vision_model="llama3-text"
+                ),
             )
         assert exc_info.value.exit_code == 1
         assert mock_print.call_count == 1
+
+
+def test_check_vision_model_guard_passes_when_no_vision_needed():
+    """Non-vision configs skip the guard entirely — even with no vision model set."""
+    from renai.cli import check_vision_model_guard
+
+    with (
+        patch("renai.config.get_effective_vision_model") as mock_effective,
+        patch("renai.cli.console.print") as mock_print,
+    ):
+        check_vision_model_guard(
+            _config_for_guard(fallback_mode=FallbackMode.OCR, rename_images=False)
+        )
+    mock_effective.assert_not_called()
+    mock_print.assert_not_called()
+
+
+def test_check_vision_model_guard_passes_with_supported_config_model():
+    """A supported vision model on the config lets the run proceed."""
+    from renai.cli import check_vision_model_guard
+
+    with (
+        patch("renai.utils.models_dev.is_vision_supported", return_value=True) as mock_support,
+        patch("renai.cli.console.print") as mock_print,
+    ):
+        check_vision_model_guard(
+            _config_for_guard(fallback_mode=FallbackMode.VISION, vision_model="gpt-4o")
+        )
+    mock_support.assert_called_once_with("gpt-4o")
+    mock_print.assert_not_called()
 
 
 def test_vision_support_lookup_failure_degrades_and_warns_once(caplog):
@@ -382,3 +414,50 @@ def test_process_cmd_invalid_fallback_mode_exits_cleanly():
         printed = str(mock_console.print.call_args_list[0][0][0])
         assert "fallback_mode" in printed
         assert "none, ocr, vision, move" in printed
+
+
+def test_process_cmd_config_error_precedes_vision_guard(tmp_path):
+    """Error-precedence pin (#SSoT guard): the config is built BEFORE the vision
+    guard, so an invalid settings fallback_mode (masked by a valid CLI flag)
+    surfaces as a friendly panel instead of the vision-guard abort or a raw
+    ValueError traceback — even when the vision model would be aborted on."""
+    with (
+        patch("renai.cli.console") as mock_console,
+        patch("renai.cli.app_settings.fallback_mode", "bogus"),
+        patch("renai.utils.models_dev.is_vision_supported", return_value=False),
+        patch("renai.config.providers.get_effective_vision_model", return_value="llama3-text"),
+    ):
+        with pytest.raises(typer.Exit) as exc_info:
+            process_cmd(
+                directory=str(tmp_path),
+                mode="rename",
+                fallback_mode=FallbackMode.VISION,
+                vision_model="llama3-text",
+            )
+        assert exc_info.value.exit_code == 1
+        printed = str(mock_console.print.call_args_list[0][0][0])
+        # The config-validation message wins over the vision-guard abort text.
+        assert "fallback_mode" in printed
+        assert "none, ocr, vision, move" in printed
+
+
+def test_process_cmd_unrelated_config_valueerror_not_mislabeled(tmp_path):
+    """A ValueError from config construction that is NOT about fallback_mode
+    must render its own message, not the fallback-mode remediation text."""
+    with (
+        patch("renai.cli.console") as mock_console,
+        patch(
+            "renai.models.schemas.ProcessingConfig.from_app_settings",
+            side_effect=ValueError("boom: bad crop setting"),
+        ),
+    ):
+        with pytest.raises(typer.Exit) as exc_info:
+            process_cmd(
+                directory=str(tmp_path),
+                mode="rename",
+                fallback_mode=FallbackMode.OCR,
+            )
+        assert exc_info.value.exit_code == 1
+        printed = str(mock_console.print.call_args_list[0][0][0])
+        assert "boom: bad crop setting" in printed
+        assert "none, ocr, vision, move" not in printed
