@@ -11,7 +11,7 @@ import logging
 import threading
 import warnings
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from rich.console import Console
 from rich.live import Live
@@ -60,12 +60,36 @@ logger = logging.getLogger(__name__)
 console = Console()
 
 
+class RunContext(NamedTuple):
+    """Engines one pipeline run built.
+
+    Construction assembles every resource exactly once, so consumers no
+    longer re-discover engines by walking the processor object graph.
+    Tuple-compatible: the historical ``(ocr_engine, llm_engine, processor)``
+    unpacking shape keeps working, which keeps the function importable as a
+    library seam. :meth:`aclose` is the owner-facing way to release the
+    engines.
+    """
+
+    ocr_engine: OCREngine
+    llm_engine: LLMEngine
+    processor: BookProcessor
+
+    async def aclose(self) -> None:
+        """Release the run's HTTP clients; see :func:`_close_llm_engines`."""
+        await _close_llm_engines(self.processor)
+
+
 async def setup_engines(
     provider: str,
     model: str | None,
     config: ProcessingConfig,
-) -> tuple[OCREngine, LLMEngine, BookProcessor]:
-    """Initialize OCR, LLM, and book processor engines asynchronously."""
+) -> RunContext:
+    """Initialize the OCR engine, text LLM engine, and book processor.
+
+    Returns a :class:`RunContext` owning the built engines; the caller
+    closes the context instead of reaching back into the processor.
+    """
     # Initialize OCR engine; OCR is a CPU-bound process pool with its own knob
     # (ocr_workers) so it stays independent of the async `workers` LLM limit.
     ocr_engine = OCREngine(
@@ -173,7 +197,7 @@ async def setup_engines(
         vision_llm_engine=vision_llm_engine,
     )
 
-    return ocr_engine, llm_engine, processor
+    return RunContext(ocr_engine=ocr_engine, llm_engine=llm_engine, processor=processor)
 
 
 def collect_files(
@@ -188,14 +212,14 @@ def collect_files(
     Quarantine exclusion uses resolved-path comparison (see
     :class:`~renai.processors.text_extractor.Quarantine`), so user directories
     whose names merely contain a quarantine folder name (e.g.
-    ``Needs_Scan_archive``) are still processed. The ``getattr`` fallback keeps
-    test doubles that only stub ``supported_extensions`` usable.
+    ``Needs_Scan_archive``) are still processed. The query lives on
+    ``BookProcessor.quarantine_contains`` — this module never reaches into
+    the extractor's internals.
 
     ``stop_event`` lets the awaiting task break a long walk on cancellation
     (Ctrl+C): the walk runs in a worker thread, so cancellation alone cannot
     interrupt it, and shutdown would otherwise wait for ``rglob`` to finish.
     """
-    quarantine = getattr(processor.text_extractor, "quarantine", None)
     file_paths = []
     iterator = root_dir.rglob("*") if recursive else root_dir.iterdir()
     for entry in iterator:
@@ -207,7 +231,7 @@ def collect_files(
                 entry.suffix.lower() in processor.supported_extensions
                 or (rename_images and entry.suffix.lower() in get_image_extensions())
             )
-            and not (quarantine is not None and quarantine.contains(entry))
+            and not processor.quarantine_contains(entry)
         ):
             file_paths.append(entry)
     return file_paths
@@ -221,11 +245,16 @@ async def _record_evaluation(
     provider: str,
     model: str | None,
 ) -> None:
-    """Record one evaluation row; a logging failure must not abort the batch."""
+    """Record one evaluation row; a logging failure must not abort the batch.
+
+    The producing-engine identity is read explicitly — no getattr fallback:
+    a processor missing the vision attributes fails into the same handler as
+    any other logging failure (logged, per-file, never batch-aborting).
+    """
     try:
-        if getattr(result, "used_vision", False):
-            log_provider = getattr(processor, "vision_provider", provider)
-            log_model = getattr(processor, "vision_model", model or "unknown")
+        if result.used_vision:
+            log_provider = processor.vision_provider
+            log_model = processor.vision_model or "unknown"
         else:
             log_provider = provider
             log_model = model or "unknown"
@@ -400,7 +429,8 @@ async def run_pipeline(
     begin_undo_run()
 
     # 1. Setup
-    _ocr_engine, _llm_engine, processor = await setup_engines(provider, model, config)
+    ctx = await setup_engines(provider, model, config)
+    processor = ctx.processor
     # A fresh log per call: stale rows from an interrupted earlier run in the
     # same process can never leak, and concurrent runs cannot share a buffer.
     eval_log = EvaluationLog()
@@ -451,6 +481,10 @@ async def run_pipeline(
         # Flushing in `finally` guarantees buffered evaluation entries reach
         # disk even on KeyboardInterrupt or an unexpected mid-loop error.
         await eval_log.flush()
+        # Direct helper call, not ctx.aclose(): a non-RunContext substitute
+        # for setup_engines (the historical monkeypatch/library seam) must
+        # not break teardown with an AttributeError that would mask the
+        # pipeline's own outcome.
         await _close_llm_engines(processor)
 
 

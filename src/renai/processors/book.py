@@ -147,6 +147,28 @@ class BookProcessor:
             self.config.dry_run,
         )
 
+    def quarantine_contains(self, path: Path) -> bool:
+        """Whether ``path`` lies inside an active quarantine folder (live read).
+
+        Narrow query so the pipeline never reaches through
+        ``text_extractor.quarantine``; tolerates minimal test doubles whose
+        extractor carries no quarantine state (the historical
+        ``collect_files`` guard).
+        """
+        quarantine = getattr(self.text_extractor, "quarantine", None)
+        return quarantine is not None and quarantine.contains(path)
+
+    @property
+    def vision_available(self) -> bool:
+        """Whether a vision-capable LLM engine is attached.
+
+        Drives the vision fallback gate. Mirrors the gate's historical
+        truthiness exactly: ``vision_llm_engine`` resolves to the text engine
+        when no dedicated vision engine is configured, so this reads "an LLM
+        engine exists", not "a dedicated vision engine is configured".
+        """
+        return bool(self.visual_processor and self.visual_processor.llm_engine)
+
     def _build_metadata_request(
         self,
         file_path: Path,
@@ -376,11 +398,7 @@ class BookProcessor:
                 return metadata, False
 
         # Fallback to vision processing if enabled
-        if (
-            fallback_mode == FallbackMode.VISION
-            and self.visual_processor
-            and self.visual_processor.llm_engine
-        ):
+        if fallback_mode == FallbackMode.VISION and self.vision_available:
             logger.info(
                 "Text extraction yielded no metadata for %s. Trying Vision LLM fallback...",
                 file_path.name,

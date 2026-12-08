@@ -13,7 +13,11 @@ from renai.models import ProcessingResult
 from renai.models.schemas import ProcessingConfig
 from renai.processors.benchmark import run_benchmark_mode
 from renai.processors.evaluation_log import EVAL_LOG_BATCH_SIZE, EvaluationLog
-from renai.processors.orchestrator import console as orch_console, run_evaluation_pipeline
+from renai.processors.orchestrator import (
+    RunContext,
+    console as orch_console,
+    run_evaluation_pipeline,
+)
 from renai.processors.terminal_ui import print_final_summary
 
 
@@ -66,7 +70,9 @@ async def test_run_pipeline_creates_fresh_eval_log_per_run(tmp_path):
     with (
         patch.object(orch, "EvaluationLog", side_effect=make_log),
         patch.object(
-            orch, "setup_engines", AsyncMock(return_value=(MagicMock(), MagicMock(), processor))
+            orch,
+            "setup_engines",
+            AsyncMock(return_value=RunContext(MagicMock(), MagicMock(), processor)),
         ),
         patch.object(orch, "collect_files", return_value=[tmp_path / "a.pdf"]),
         patch.object(orch, "console"),
@@ -102,7 +108,9 @@ async def test_run_pipeline_headless_with_plain_processing_config(tmp_path):
 
     with (
         patch.object(
-            orch, "setup_engines", AsyncMock(return_value=(MagicMock(), MagicMock(), processor))
+            orch,
+            "setup_engines",
+            AsyncMock(return_value=RunContext(MagicMock(), MagicMock(), processor)),
         ) as mock_setup,
         patch.object(orch, "collect_files", return_value=[test_file]),
         patch.object(orch, "console"),
@@ -153,7 +161,9 @@ async def test_process_loop_isolates_task_exception(tmp_path):
 
     with (
         patch.object(
-            orch, "setup_engines", AsyncMock(return_value=(MagicMock(), MagicMock(), processor))
+            orch,
+            "setup_engines",
+            AsyncMock(return_value=RunContext(MagicMock(), MagicMock(), processor)),
         ),
         patch.object(orch, "collect_files", return_value=[broken, healthy]),
         # A real Console (not a MagicMock) keeps Rich's Progress timing math
@@ -201,7 +211,9 @@ async def test_process_loop_logs_task_exception(tmp_path, caplog):
 
     with (
         patch.object(
-            orch, "setup_engines", AsyncMock(return_value=(MagicMock(), MagicMock(), processor))
+            orch,
+            "setup_engines",
+            AsyncMock(return_value=RunContext(MagicMock(), MagicMock(), processor)),
         ),
         patch.object(orch, "collect_files", return_value=[broken, healthy]),
         patch.object(orch, "console", Console(width=200)),
@@ -388,6 +400,20 @@ async def test_close_llm_engines_survives_failing_close():
 
 
 @pytest.mark.asyncio
+async def test_run_context_aclose_owns_teardown():
+    """RunContext.aclose releases the run's engines without graph re-discovery."""
+    processor = MagicMock()
+    shared = MagicMock()
+    shared.aclose = AsyncMock()
+    processor.llm_engine = shared
+    processor.visual_processor.llm_engine = shared
+    ctx = RunContext(MagicMock(), shared, processor)
+
+    await ctx.aclose()
+    shared.aclose.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_run_pipeline_closes_engines_on_failure():
     """Engine teardown runs in a finally: even a processing-loop crash closes clients."""
     from renai.exceptions import ExtractionError
@@ -405,7 +431,7 @@ async def test_run_pipeline_closes_engines_on_failure():
             orch,
             "setup_engines",
             new_callable=AsyncMock,
-            return_value=(MagicMock(), engine, processor),
+            return_value=RunContext(MagicMock(), engine, processor),
         ),
         patch.object(orch, "collect_files", return_value=[]),
         patch.object(
@@ -462,10 +488,15 @@ def test_collect_files_does_not_skip_substring_named_dirs(tmp_path):
 
     processor = MagicMock()
     processor.supported_extensions = {".pdf"}
-    processor.text_extractor.quarantine = Quarantine(
+    quarantine = Quarantine(
         needs_scan_dir=tmp_path / "Needs_Scan",
         scan_failures_dir=failures_dir,
     )
+    processor.text_extractor.quarantine = quarantine
+    # The double must expose the query collect_files consumes; a bare
+    # MagicMock would auto-create a truthy quarantine_contains and exclude
+    # every file.
+    processor.quarantine_contains = quarantine.contains
 
     collected = collect_files(tmp_path, processor, recursive=True)
 
