@@ -27,6 +27,16 @@ logger = logging.getLogger(__name__)
 _INFLIGHT_CALLS: dict[tuple[Any, ...], asyncio.Task[tuple[Any, bool]]] = {}
 
 
+def is_image_mode(file_path: Path, rename_images: bool) -> bool:
+    """Whether this request is processed in image mode.
+
+    The single owner of the image-mode decision: callers derive it once when
+    building the request (or read the :attr:`MetadataRequest.is_img_mode`
+    property), and no judgment site re-derives the suffix/flag combination.
+    """
+    return file_path.suffix.lower() in get_image_extensions() and rename_images
+
+
 @dataclass(frozen=True)
 class MetadataRequest:
     """Explicit, type-safe contract shared by the cache decorator and its callers.
@@ -57,10 +67,14 @@ class MetadataRequest:
     rename_images: bool
     update_metadata: bool
     add_exif_date: bool
-    file_hash: str | None = None
     doc_categories: dict[str, list] | None = None
     image_categories: dict[str, list] | None = None
     rule_signature: str | None = None
+
+    @property
+    def is_img_mode(self) -> bool:
+        """Image mode for this request (see :func:`is_image_mode`)."""
+        return is_image_mode(self.file_path, self.rename_images)
 
 
 _NUM_REQUIRED_PARAMS = 2  # self + request
@@ -131,8 +145,7 @@ def _producing_identity(request: MetadataRequest, is_vision_doc: bool | None) ->
     reconstructed as vision — the historical behavior for vision-request rows);
     otherwise the text LLM succeeded first.
     """
-    is_image = request.file_path.suffix.lower() in get_image_extensions()
-    if is_image and request.rename_images:
+    if request.is_img_mode:
         return request.vision_provider, request.vision_model
     if request.use_vision_cache and is_vision_doc is not False:
         return request.vision_provider, request.vision_model
@@ -141,8 +154,7 @@ def _producing_identity(request: MetadataRequest, is_vision_doc: bool | None) ->
 
 def _produced_by_vision(request: MetadataRequest, is_vision_fallback: bool) -> bool:
     """Whether the engine that produced ``is_vision_fallback`` output was the vision engine."""
-    is_image = request.file_path.suffix.lower() in get_image_extensions()
-    return (is_image and request.rename_images) or bool(is_vision_fallback)
+    return request.is_img_mode or bool(is_vision_fallback)
 
 
 def _effective_rule_signature(request: MetadataRequest) -> str:
@@ -156,10 +168,7 @@ def _effective_rule_signature(request: MetadataRequest) -> str:
     """
     if request.rule_signature:
         return request.rule_signature
-    is_image = request.file_path.suffix.lower() in get_image_extensions()
-    return global_categories_signature(
-        mode="img" if (is_image and request.rename_images) else "doc"
-    )
+    return global_categories_signature(mode="img" if request.is_img_mode else "doc")
 
 
 def _cache_lookup(request: MetadataRequest) -> tuple[Any, bool] | None:
@@ -238,8 +247,7 @@ def _cache_lookup(request: MetadataRequest) -> tuple[Any, bool] | None:
         if is_vision_doc is None:
             # Legacy record predating the persisted source marker:
             # reconstruct from request flags (previous behavior).
-            is_image = request.file_path.suffix.lower() in get_image_extensions()
-            is_vision_doc = request.use_vision_cache and not (is_image and request.rename_images)
+            is_vision_doc = request.use_vision_cache and not request.is_img_mode
         return cached_data, is_vision_doc
 
     # Info, not debug: a mismatch means a real paid LLM re-extraction the user

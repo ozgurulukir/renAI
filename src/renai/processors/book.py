@@ -9,8 +9,7 @@ from pathlib import Path
 from typing import cast
 
 from ..cache.manager import MetadataCacheKey
-from ..cache.middleware import MetadataRequest, with_metadata_cache
-from ..config import get_image_extensions
+from ..cache.middleware import MetadataRequest, is_image_mode, with_metadata_cache
 from ..config.folder_rules import FolderRule, get_folder_rule_for, rule_cache_signature
 from ..engines.llm import LLMEngine
 from ..engines.ocr import OCREngine
@@ -172,9 +171,9 @@ class BookProcessor:
         the middleware picks the producing one from the extraction outcome, so
         the request-flag/instance-attribute duplication is gone.
         """
-        is_image = file_path.suffix.lower() in get_image_extensions()
-        cache_mode = "img" if (is_image and rename_images) else "doc"
-        use_vision_cache = (is_image and rename_images) or (
+        is_img_mode = is_image_mode(file_path, rename_images)
+        cache_mode = "img" if is_img_mode else "doc"
+        use_vision_cache = is_img_mode or (
             fallback_mode == FallbackMode.VISION and file_path.suffix.lower() == ".pdf"
         )
 
@@ -188,7 +187,7 @@ class BookProcessor:
             use_vision=use_vision_cache,
         )
         model_class: type[BookMetadata] | type[ImageMetadata] = (
-            ImageMetadata if (is_image and rename_images) else BookMetadata
+            ImageMetadata if is_img_mode else BookMetadata
         )
         return MetadataRequest(
             file_path=file_path,
@@ -203,7 +202,6 @@ class BookProcessor:
             rename_images=rename_images,
             update_metadata=update_metadata,
             add_exif_date=add_exif_date,
-            file_hash=file_hash,
             doc_categories=folder_rule.categories if folder_rule else None,
             image_categories=folder_rule.image_categories if folder_rule else None,
             rule_signature=rule_cache_signature(folder_rule, mode=cache_mode),
@@ -223,8 +221,7 @@ class BookProcessor:
         consumes only the fields it actually needs.
         """
         file_path = request.file_path
-        is_image = file_path.suffix.lower() in get_image_extensions()
-        if is_image and request.rename_images:
+        if request.is_img_mode:
             metadata = await self.visual_processor.extract_metadata_from_image(
                 file_path,
                 add_exif_date=request.add_exif_date,
@@ -235,7 +232,7 @@ class BookProcessor:
         metadata, is_vision_doc = await self._extract_document_metadata(
             file_path,
             request.fallback_mode,
-            request.file_hash,
+            request.cache_key.file_hash,
             doc_categories=request.doc_categories,
             dry_run=dry_run,
         )
