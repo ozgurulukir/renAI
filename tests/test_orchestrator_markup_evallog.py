@@ -13,6 +13,7 @@ import renai.processors.orchestrator as orch
 from renai.models import ProcessingResult
 from renai.models.schemas import FallbackMode, ProcessingConfig
 from renai.processors.evaluation_log import EvaluationLog
+from renai.processors.orchestrator import RunContext
 from renai.processors.terminal_ui import print_evaluation_summary, print_final_summary
 
 # ---------------------------------------------------------------------------
@@ -145,7 +146,7 @@ async def test_run_pipeline_flushes_fresh_log_in_finally():
             orch,
             "setup_engines",
             new_callable=AsyncMock,
-            return_value=(MagicMock(), engine, processor),
+            return_value=RunContext(MagicMock(), engine, processor),
         ),
         patch.object(orch, "collect_files", side_effect=KeyboardInterrupt),
         patch.object(orch, "console"),
