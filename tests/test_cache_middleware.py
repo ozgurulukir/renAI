@@ -5,7 +5,7 @@ import pytest
 from pydantic import BaseModel
 
 from renai.cache.manager import MetadataCacheKey
-from renai.cache.middleware import MetadataRequest, with_metadata_cache
+from renai.cache.middleware import MetadataRequest, is_image_mode, with_metadata_cache
 
 
 class DummyMetadata(BaseModel):
@@ -78,6 +78,10 @@ def test_request_is_img_mode_single_owner():
     assert image_request.is_img_mode is True
     assert doc_request.is_img_mode is False
     assert non_renamed.is_img_mode is False
+    # The module-level owner itself, incl. the remaining truth-table cells.
+    assert is_image_mode(Path("photo.PNG"), True) is True
+    assert is_image_mode(Path("report.pdf"), False) is False
+    assert is_image_mode(Path("noext"), True) is False
 
 
 class DummyProcessor:
