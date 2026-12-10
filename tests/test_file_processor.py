@@ -458,5 +458,36 @@ class TestBookProcessor:
         assert rebuilt.move_scan_failures is False
         assert rebuilt.fallback_base_dir is None
 
+    def test_quarantine_contains_reads_live_state_across_swap(self, mock_ocr, mock_llm, tmp_path):
+        """The pipeline query answers from the current extractor's quarantine state.
+
+        collect_files stopped reaching through ``text_extractor.quarantine``;
+        this pins that the narrow query still tracks the state swap_extractor
+        carries across rebuilds.
+        """
+        processor = BookProcessor(mock_ocr, ProcessingConfig(), mock_llm)
+        processor.text_extractor.setup_move_folders(
+            tmp_path,
+            skip_ocr_checks=True,
+            move_scan_failures=True,
+        )
+        processor.swap_extractor("pdfplumber")
+
+        assert processor.quarantine_contains(tmp_path / "Needs_Scan" / "inside.pdf") is True
+        assert processor.quarantine_contains(tmp_path / "outside.pdf") is False
+
+    def test_vision_available_mirrors_engine_truthiness(self, mock_ocr, mock_llm):
+        """No dedicated vision engine: availability falls back to the text engine.
+
+        BookProcessor resolves ``vision_llm_engine = vision_llm_engine or
+        llm_engine`` at construction, so the gate reads "an LLM engine
+        exists" — exactly what this property preserves.
+        """
+        processor = BookProcessor(mock_ocr, ProcessingConfig())
+        assert processor.vision_available is False
+
+        processor = BookProcessor(mock_ocr, ProcessingConfig(), mock_llm)
+        assert processor.vision_available is True
+
 
 # Simplified version for the plan

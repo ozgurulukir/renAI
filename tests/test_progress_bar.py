@@ -5,7 +5,7 @@ import pytest
 
 from renai.models import ProcessingResult
 from renai.models.schemas import ProcessingConfig
-from renai.processors.orchestrator import run_pipeline
+from renai.processors.orchestrator import RunContext, run_pipeline
 
 
 @pytest.mark.asyncio
@@ -26,7 +26,7 @@ async def test_run_pipeline_with_progress_mock(tmp_path):
     with (
         patch(
             "renai.processors.orchestrator.setup_engines",
-            AsyncMock(return_value=(MagicMock(), MagicMock(), mock_book_processor)),
+            AsyncMock(return_value=RunContext(MagicMock(), MagicMock(), mock_book_processor)),
         ),
         patch("renai.processors.orchestrator.collect_files", return_value=test_files),
         patch("rich.progress.Progress.update") as mock_update,
