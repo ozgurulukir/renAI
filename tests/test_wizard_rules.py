@@ -57,13 +57,19 @@ def test_resolve_prompt_default_model_vision_falls_back_to_first_choice():
 def test_workers_bounds_match_appsettings_constraints():
     lower, upper = wizard_rules._workers_bounds()
     metadata = AppSettings.model_fields["workers"].metadata
+    seen: dict[str, int] = {}
     for constraint in metadata:
         ge = getattr(constraint, "ge", None)
         le = getattr(constraint, "le", None)
         if ge is not None:
+            seen["ge"] = ge
             assert lower == ge
         if le is not None:
+            seen["le"] = le
             assert upper == le
+    # Both bounds must actually be present: asserting only inside the
+    # branches would pass vacuously if the metadata shape changed.
+    assert seen == {"ge": 1, "le": 32}
 
 
 def test_validate_workers_input_rejects_out_of_range():

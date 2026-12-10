@@ -6,6 +6,11 @@ steps in :mod:`renai.processors.setup_steps` consult. Like
 :mod:`renai.processors.model_catalog`, this module must not drag in Rich,
 questionary, or typer: the decisions are testable and reusable without an
 interactive terminal.
+
+Patch seam: the functions moved here from ``setup_steps`` resolve their
+globals in this module, so tests must patch ``wizard_rules`` targets (e.g.
+``PACKAGE_CONFIG_DIR``, ``select_default_model``), not the ``setup_steps``
+re-export names.
 """
 
 import tomllib
