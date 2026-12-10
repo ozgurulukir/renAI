@@ -5,7 +5,7 @@ import pytest
 from pydantic import BaseModel
 
 from renai.cache.manager import MetadataCacheKey
-from renai.cache.middleware import MetadataRequest, with_metadata_cache
+from renai.cache.middleware import MetadataRequest, is_image_mode, with_metadata_cache
 
 
 class DummyMetadata(BaseModel):
@@ -47,10 +47,41 @@ def _make_request(
         "rename_images": False,
         "update_metadata": update_metadata,
         "add_exif_date": False,
-        "file_hash": "hash123",
     }
     base.update(extra)
     return MetadataRequest(**base)
+
+
+def test_request_is_img_mode_single_owner():
+    """The image-mode decision lives on the request: suffix AND rename flag."""
+    key = MetadataCacheKey(
+        file_hash="hash123", provider="p", model="m", mode="doc", use_vision=False
+    )
+    image_request = _make_request(
+        key,
+        DummyMetadata,
+        file_path=Path("photo.JPG"),
+        rename_images=True,
+    )
+    doc_request = _make_request(
+        key,
+        DummyMetadata,
+        file_path=Path("report.PDF"),
+        rename_images=True,
+    )
+    non_renamed = _make_request(
+        key,
+        DummyMetadata,
+        file_path=Path("photo.jpg"),
+        rename_images=False,
+    )
+    assert image_request.is_img_mode is True
+    assert doc_request.is_img_mode is False
+    assert non_renamed.is_img_mode is False
+    # The module-level owner itself, incl. the remaining truth-table cells.
+    assert is_image_mode(Path("photo.PNG"), True) is True
+    assert is_image_mode(Path("report.pdf"), False) is False
+    assert is_image_mode(Path("noext"), True) is False
 
 
 class DummyProcessor:
