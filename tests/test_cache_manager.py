@@ -26,7 +26,6 @@ pre_mock("rich.table")
 pre_mock("rich.logging")
 pre_mock("typer")
 pre_mock("pymupdf")
-pre_mock("fitz")
 
 import json  # noqa: E402
 import logging  # noqa: E402

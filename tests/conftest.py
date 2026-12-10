@@ -62,7 +62,6 @@ dependencies = [
     "openai.types.chat",
     "numpy",
     "cv2",
-    "fitz",
     "rich",
     "rich.progress",
     "rich.console",
