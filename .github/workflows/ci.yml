@@ -27,6 +27,9 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
         with:
+          # Pinned to the resolver that produced uv.lock; Dependabot bumps
+          # the action, this pin keeps lock semantics reproducible.
+          uv-version: "0.13.1"
           enable-cache: true
           cache-dependency-glob: "uv.lock"
 
@@ -61,6 +64,9 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
         with:
+          # Pinned to the resolver that produced uv.lock; Dependabot bumps
+          # the action, this pin keeps lock semantics reproducible.
+          uv-version: "0.13.1"
           enable-cache: true
           cache-dependency-glob: "uv.lock"
 
@@ -92,6 +98,9 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
         with:
+          # Pinned to the resolver that produced uv.lock; Dependabot bumps
+          # the action, this pin keeps lock semantics reproducible.
+          uv-version: "0.13.1"
           enable-cache: true
           cache-dependency-glob: "uv.lock"
 
