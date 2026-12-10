@@ -401,7 +401,7 @@ async def test_close_llm_engines_survives_failing_close():
 
 @pytest.mark.asyncio
 async def test_run_context_aclose_owns_teardown():
-    """RunContext.aclose releases the run's engines without graph re-discovery."""
+    """RunContext.aclose releases every LLM engine attached to its processor."""
     processor = MagicMock()
     shared = MagicMock()
     shared.aclose = AsyncMock()
@@ -446,6 +446,98 @@ async def test_run_pipeline_closes_engines_on_failure():
         await orch.run_pipeline(Path("docs"), provider="openai")
 
     engine.aclose.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_run_pipeline_accepts_plain_tuple_setup_substitute():
+    """A plain 3-tuple setup_engines substitute keeps working (library seam).
+
+    Regression pin: reading the processor via attribute access broke tuple
+    substitutes before the try/finally even started, leaking their engines.
+    """
+    from renai.exceptions import ExtractionError
+    from renai.processors import orchestrator as orch
+
+    processor = MagicMock()
+    engine = MagicMock()
+    engine.aclose = AsyncMock()
+    processor.llm_engine = engine
+    processor.visual_processor.llm_engine = None
+    processor.setup_move_folders = AsyncMock()
+
+    with (
+        patch.object(
+            orch,
+            "setup_engines",
+            new_callable=AsyncMock,
+            return_value=(MagicMock(), engine, processor),
+        ),
+        patch.object(orch, "collect_files", return_value=[]),
+        patch.object(
+            orch,
+            "_execute_processing_loop",
+            new_callable=AsyncMock,
+            side_effect=ExtractionError("boom"),
+        ),
+        patch.object(orch, "console"),
+        pytest.raises(ExtractionError),
+    ):
+        await orch.run_pipeline(Path("docs"), provider="openai")
+
+    engine.aclose.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_record_evaluation_degrades_on_missing_vision_attrs(tmp_path, caplog):
+    """A processor without vision identity degrades to a logged per-file failure.
+
+    _record_evaluation reads the producing-engine identity explicitly (no
+    getattr fallback); a malformed processor must be logged, never abort
+    the batch.
+    """
+    from renai.processors.orchestrator import _record_evaluation
+
+    processor = MagicMock(spec=["vision_provider", "vision_model"])
+    del processor.vision_provider
+    del processor.vision_model
+    result = ProcessingResult(
+        file_path=tmp_path / "a.pdf",
+        success=True,
+        metadata={},
+        used_vision=True,
+    )
+    log = EvaluationLog()
+
+    with caplog.at_level(logging.ERROR):
+        await _record_evaluation(log, tmp_path / "a.pdf", result, processor, "openai", "gpt-4o")
+
+    assert "Failed to log evaluation result" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_record_evaluation_uses_vision_identity_for_vision_results(tmp_path):
+    """Vision results are logged under the processor's vision provider/model."""
+    from renai.processors.orchestrator import _record_evaluation
+
+    processor = MagicMock(spec=["vision_provider", "vision_model"])
+    processor.vision_provider = "anthropic"
+    processor.vision_model = "claude-vision"
+    result = ProcessingResult(
+        file_path=tmp_path / "a.pdf",
+        success=True,
+        metadata={},
+        used_vision=True,
+    )
+    log = EvaluationLog()
+    logged: dict = {}
+
+    async def fake_log(file_path, provider, model, metadata, error=None):
+        logged.update(provider=provider, model=model)
+
+    log.log = fake_log  # type: ignore[method-assign]
+    await _record_evaluation(log, tmp_path / "a.pdf", result, processor, "openai", "gpt-4o")
+
+    assert logged == {"provider": "anthropic", "model": "claude-vision"}
 
 
 def test_collect_files_stops_when_event_set(tmp_path):

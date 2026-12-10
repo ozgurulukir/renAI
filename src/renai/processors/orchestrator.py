@@ -68,7 +68,11 @@ class RunContext(NamedTuple):
     Tuple-compatible: the historical ``(ocr_engine, llm_engine, processor)``
     unpacking shape keeps working, which keeps the function importable as a
     library seam. :meth:`aclose` is the owner-facing way to release the
-    engines.
+    engines: it delegates to :func:`_close_llm_engines`, which discovers the
+    text and vision engines already attached to the processor (the full set
+    the run serves from). The OCR engine is deliberately not closed: it
+    owns a process-wide shared pool with atexit shutdown, so per-run release
+    would break concurrent runs.
     """
 
     ocr_engine: OCREngine
@@ -428,9 +432,9 @@ async def run_pipeline(
     # `renai undo` reverts exactly this run (issue #243).
     begin_undo_run()
 
-    # 1. Setup
-    ctx = await setup_engines(provider, model, config)
-    processor = ctx.processor
+    # 1. Setup. Plain 3-tuple unpack (not attribute access): a substitute
+    # setup_engines returning the historical plain tuple must keep working.
+    _ocr_engine, _llm_engine, processor = await setup_engines(provider, model, config)
     # A fresh log per call: stale rows from an interrupted earlier run in the
     # same process can never leak, and concurrent runs cannot share a buffer.
     eval_log = EvaluationLog()
@@ -481,10 +485,10 @@ async def run_pipeline(
         # Flushing in `finally` guarantees buffered evaluation entries reach
         # disk even on KeyboardInterrupt or an unexpected mid-loop error.
         await eval_log.flush()
-        # Direct helper call, not ctx.aclose(): a non-RunContext substitute
-        # for setup_engines (the historical monkeypatch/library seam) must
-        # not break teardown with an AttributeError that would mask the
-        # pipeline's own outcome.
+        # Direct helper call, not RunContext.aclose(): a non-RunContext
+        # substitute for setup_engines (the historical monkeypatch/library
+        # seam) has no aclose() to call, and teardown must not raise an
+        # AttributeError that would mask the pipeline's own outcome.
         await _close_llm_engines(processor)
 
 
