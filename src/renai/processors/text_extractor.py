@@ -193,7 +193,8 @@ class TextExtractor:
             # they must never share a row. The settings fingerprint covers every
             # knob that changes the produced text (length, mode, head ratio,
             # pages, extractor backend, sufficiency threshold, plain-text read
-            # cap, OCR language/DPI/PSM).
+            # cap, OCR language/DPI/PSM, and the quarantine flags
+            # skip_scan_files/move_scan_failures, #360).
             ocr = self.ocr_engine.text_cache_fingerprint_inputs()
             cache_key = TextCacheKey(
                 file_hash=file_hash,
@@ -217,6 +218,8 @@ class TextExtractor:
                     ocr_tail_pages=ocr.ocr_tail_pages,
                     subprocess_timeout=ocr.subprocess_timeout,
                     mutool_path=ocr.mutool_path,
+                    skip_scan_files=self.skip_scan_files,
+                    move_scan_failures=self.move_scan_failures,
                 ),
             )
 

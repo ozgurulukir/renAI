@@ -79,12 +79,16 @@ class TestOCRKnobsReachTextCacheFingerprint:
         engine: OCREngine,
         min_sufficient_text: int = 100,
         max_text_read_size: int | None = None,
+        skip_scan_files: bool = False,
+        move_scan_failures: bool = False,
     ) -> str:
         extractor = TextExtractor(
             ocr_engine=engine,
             min_sufficient_text=min_sufficient_text,
             max_text_read_size=max_text_read_size,
         )
+        extractor.skip_scan_files = skip_scan_files
+        extractor.move_scan_failures = move_scan_failures
         with (
             patch(
                 "renai.processors.text_extractor.read_text_cache",
@@ -121,6 +125,8 @@ class TestOCRKnobsReachTextCacheFingerprint:
             ocr_tail_pages=ocr.ocr_tail_pages,
             subprocess_timeout=ocr.subprocess_timeout,
             mutool_path=ocr.mutool_path,
+            skip_scan_files=extractor.skip_scan_files,
+            move_scan_failures=extractor.move_scan_failures,
         )
         assert key.settings_fingerprint == expected
         return key.settings_fingerprint
@@ -158,6 +164,26 @@ class TestOCRKnobsReachTextCacheFingerprint:
         second = await self._fingerprint_for(
             tmp_path, OCREngine(use_mutool=False, silent=True, ocr_lang="eng", psm=6)
         )
+        assert first != second
+
+    @pytest.mark.asyncio
+    async def test_skip_scan_files_change_changes_settings_fingerprint(
+        self, tmp_path: Path
+    ) -> None:
+        """skip_scan_files routes insufficient text to quarantine instead of OCR (#360)."""
+        engine = OCREngine(use_mutool=False, silent=True, ocr_lang="eng")
+        first = await self._fingerprint_for(tmp_path, engine, skip_scan_files=False)
+        second = await self._fingerprint_for(tmp_path, engine, skip_scan_files=True)
+        assert first != second
+
+    @pytest.mark.asyncio
+    async def test_move_scan_failures_change_changes_settings_fingerprint(
+        self, tmp_path: Path
+    ) -> None:
+        """move_scan_failures routes failed OCR/plain text to quarantine (#360)."""
+        engine = OCREngine(use_mutool=False, silent=True, ocr_lang="eng")
+        first = await self._fingerprint_for(tmp_path, engine, move_scan_failures=False)
+        second = await self._fingerprint_for(tmp_path, engine, move_scan_failures=True)
         assert first != second
 
     @pytest.mark.asyncio
