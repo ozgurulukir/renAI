@@ -31,7 +31,7 @@ The text cache key is generated using:
 | :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------ |
 | `file_hash`            | SHA256 hash of file content                                                                                                                                                          | `abc123def456`      |
 | `fallback`             | The requested fallback mode (`ocr`/`vision`/`move`/`none`) — always present, because each mode produces different text for the same file (#246)                                      | `ocr`               |
-| `settings_fingerprint` | 16-hex SHA256 prefix over the settings that change extracted text: text length, extraction mode, head ratio, page limit, extractor, sufficiency threshold, plain-text read cap, OCR language/DPI/PSM, OCR-enhanced and mutool flags | `9f2c1e07a4b3d6f8` |
+| `settings_fingerprint` | 16-hex SHA256 prefix over the settings that change extracted text: text length, extraction mode, head ratio, page limit, extractor, sufficiency threshold, plain-text read cap, OCR language/DPI/PSM, OCR-enhanced and mutool flags, and the quarantine flags `skip_scan_files` / `move_scan_failures` (they decide whether insufficient text is quarantined instead of OCR'd/returned, #360) | `9f2c1e07a4b3d6f8` |
 
 **Examples:**
 
@@ -121,7 +121,7 @@ Cache entries are automatically invalidated when:
 
 | Cache Type     | Invalidated When                                                                                                                                                       |
 | :------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Text Cache     | File content changes, fallback mode changes, or any text-affecting setting changes (text length, extraction mode, head ratio, page limit, extractor, OCR language/DPI/PSM)                                                                                          |
+| Text Cache     | File content changes, fallback mode changes, or any text-affecting setting changes (text length, extraction mode, head ratio, page limit, extractor, OCR language/DPI/PSM, quarantine flags `skip_scan_files`/`move_scan_failures`)                                                                                          |
 | Metadata Cache | File content changes, producing-engine identity changes, category-universe signature changes (folder rule **or global list**), version fingerprint changes (prompts, schemas, app version), namespace changes (`doc`/`img` or `_vision`), or `--update-metadata` is set      |
 
 For legacy rows without a producing-identity marker, a requested provider/model change still invalidates the record. Current rows are overwritten in place rather than accumulating one entry per provider/model pair.
