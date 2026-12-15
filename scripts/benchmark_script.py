@@ -1,3 +1,4 @@
+# ruff: noqa: E402 -- renai imports intentionally follow the sys.path bootstrap below.
 import sys
 import tempfile
 import time
@@ -5,7 +6,15 @@ from pathlib import Path
 
 # Add src to path, resolved from this file so the script runs standalone
 # from any cwd (pinned by tests/test_benchmark_script_smoke.py, #374).
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+# A copy moved outside the repo tree fails here with a clear message
+# instead of a bare ModuleNotFoundError (#382).
+_SRC_DIR = Path(__file__).resolve().parent.parent / "src"
+if not _SRC_DIR.is_dir():
+    sys.exit(
+        f"Cannot run {Path(__file__).name}: expected renai source at {_SRC_DIR}, "
+        "but it does not exist. Run this script from inside the renAI repo tree."
+    )
+sys.path.insert(0, str(_SRC_DIR))
 
 from renai.processors.orchestrator import collect_files
 from renai.processors.text_extractor import SUPPORTED_EXTENSIONS
@@ -63,4 +72,14 @@ def run_benchmark():
 
 
 if __name__ == "__main__":
+    # Early exit so direct invocation (relative/./symlink paths) can be
+    # smoke-tested without building the 55k-file benchmark tree (#382).
+    # Checked after the imports above: --help still exercises the bootstrap.
+    if "--help" in sys.argv[1:] or "-h" in sys.argv[1:]:
+        print(
+            "Usage: python scripts/benchmark_script.py\n"
+            "Runs the collect_files benchmark over a synthetic 55k-file tree; "
+            "takes no arguments."
+        )
+        raise SystemExit(0)
     run_benchmark()
