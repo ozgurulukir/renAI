@@ -199,6 +199,59 @@ def test_format_config_load_error_survives_malformed_errors_payloads(caplog) -> 
         _log_config_load_failure(exc)  # must not raise
     assert "<model>: x [type=t]" in caplog.text
 
+    # A plain-string loc renders the field name as-is, not garbled per
+    # character, in both the formatter and the import-time log line (#390).
+    with (
+        patch.object(
+            ValidationError,
+            "errors",
+            return_value=[{"loc": "api_key", "msg": "bad", "type": "string_type"}],
+        ),
+        caplog.at_level(logging.ERROR, logger="renai.config.settings"),
+    ):
+        caplog.clear()
+        assert format_config_load_error(exc) == "api_key: bad [type=string_type]"
+        _log_config_load_failure(exc)
+    assert "offending field(s): api_key" in caplog.text
+    assert "a.p.i._.k.e.y" not in caplog.text
+
+
+def test_format_config_load_error_scrubs_values_interpolated_into_msg():
+    """A validator message embedding its input/ctx must not leak it (#390)."""
+    secret = "sk-SUPERSECRET-390recon"
+    ctx_error = ValidationError.from_exception_data(
+        "ProviderSettings",
+        [
+            {
+                "type": "value_error",
+                "loc": ("openai_api_key",),
+                "input": secret,
+                "ctx": {"error": ValueError(f"bad key {secret}")},
+            }
+        ],
+    )
+    formatted = format_config_load_error(ctx_error)
+    assert secret not in formatted
+    assert "openai_api_key" in formatted
+    assert "***" in formatted
+
+    # A nested input string echoed into the message is scrubbed too, while
+    # ordinary template wording around it survives.
+    nested = ValidationError.from_exception_data(
+        "M",
+        [
+            {
+                "type": "greater_than_equal",
+                "loc": (),
+                "input": {"api_key": secret},
+                "ctx": {"ge": 1},
+            }
+        ],
+    )
+    formatted_nested = format_config_load_error(nested)
+    assert secret not in formatted_nested
+    assert "greater than or equal to 1" in formatted_nested
+
 
 async def test_setup_engines_honors_api_key_precedence() -> None:
     """setup_engines uses env > secrets.toml > settings.toml for both text and vision."""

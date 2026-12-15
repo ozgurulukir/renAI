@@ -651,3 +651,43 @@ def test_process_cmd_unrelated_config_valueerror_not_mislabeled(tmp_path):
         printed = str(mock_console.print.call_args_list[0][0][0])
         assert "boom: bad crop setting" in printed
         assert "none, ocr, vision, move" not in printed
+
+
+def test_process_cmd_validation_error_without_loc_does_not_echo_input(tmp_path):
+    """Empty-loc ProcessingConfig errors render via the formatter (#390).
+
+    Regression pin for the ``str(exc)`` fallback removal: pydantic's own
+    string embeds input values, so it must never reach the console.
+    """
+    from pydantic import ValidationError
+
+    secret = "sk-SUPERSECRET-390cli"
+    validation_error = ValidationError.from_exception_data(
+        "ProcessingConfig",
+        [
+            {
+                "type": "value_error",
+                "loc": (),
+                "input": secret,
+                "ctx": {"error": ValueError(f"bad value {secret}")},
+            }
+        ],
+    )
+    with (
+        patch("renai.cli.console") as mock_console,
+        patch(
+            "renai.models.schemas.ProcessingConfig.from_app_settings",
+            side_effect=validation_error,
+        ),
+    ):
+        with pytest.raises(typer.Exit) as exc_info:
+            process_cmd(
+                directory=str(tmp_path),
+                mode="rename",
+                fallback_mode=FallbackMode.OCR,
+            )
+        assert exc_info.value.exit_code == 1
+        printed = str(mock_console.print.call_args_list[0][0][0])
+        assert secret not in printed
+        assert "bad value ***" in printed
+        assert "validation failed" not in printed

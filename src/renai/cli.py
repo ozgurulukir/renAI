@@ -618,12 +618,12 @@ def process_cmd(
     try:
         config = _build_processing_config(**overrides)
     except ValidationError as exc:
-        first_err = exc.errors()[0] if exc.errors() else None
-        if first_err:
-            loc = ".".join(str(part) for part in first_err.get("loc", ()))
-            detail = f"{loc}: {first_err.get('msg', str(exc))}" if loc else str(exc)
-        else:
-            detail = str(exc)
+        # Reuse the redacting formatter instead of ``str(exc)``: pydantic's
+        # string embeds input values, and the formatter also handles
+        # empty/malformed ``errors()`` payloads (#390). ProcessingConfig has
+        # no secret-bearing fields today, but this keeps the handler safe if
+        # one is ever added.
+        detail = format_config_load_error(exc)
         console.print(msg.Error.SETUP_FAILED.format(escape(detail)))
         raise typer.Exit(code=1) from None
     except ValueError as err:

@@ -395,6 +395,58 @@ class ProviderSettings(BaseSettings):
 config_load_error: Exception | None = None
 
 
+def _format_error_loc(raw_loc: Any) -> str:
+    """Render an error ``loc`` as dotted text.
+
+    Real pydantic locs are tuples; a plain string is rendered as-is rather
+    than joined character-by-character, and anything else is ``<model>``.
+    """
+    if isinstance(raw_loc, str):
+        return raw_loc or "<model>"
+    if isinstance(raw_loc, (tuple, list)):
+        return ".".join(str(part) for part in raw_loc) or "<model>"
+    return "<model>"
+
+
+_MAX_ERROR_PAYLOAD_DEPTH = 4
+_MIN_SCRUB_LENGTH = 3
+
+
+def _collect_string_values(value: Any, _depth: int = 0) -> list[str]:
+    """Collect the string leaves of an error ``input``/``ctx`` payload."""
+    collected: list[str] = []
+    if _depth <= _MAX_ERROR_PAYLOAD_DEPTH:
+        if isinstance(value, str):
+            collected = [value] if value else []
+        elif isinstance(value, (bytes, bytearray)):
+            text = bytes(value).decode("utf-8", errors="replace")
+            collected = [text] if text else []
+        elif isinstance(value, BaseException):
+            collected = _collect_string_values(str(value), _depth + 1)
+        elif isinstance(value, dict):
+            for item in value.values():
+                collected.extend(_collect_string_values(item, _depth + 1))
+        elif isinstance(value, (list, tuple, set, frozenset)):
+            for item in value:
+                collected.extend(_collect_string_values(item, _depth + 1))
+    return collected
+
+
+def _scrub_error_message(msg: str, err: dict[str, Any]) -> str:
+    """Remove input/ctx string values echoed into a validator message.
+
+    Only values of at least 3 characters are scrubbed, so coincidental
+    short substrings in legitimate wording survive; input values are
+    scrubbed before composite ctx strings (e.g. a ``ValueError`` message)
+    so the surrounding wording is preserved where possible.
+    """
+    for source in (err.get("input"), err.get("ctx")):
+        for value in sorted(set(_collect_string_values(source)), key=len, reverse=True):
+            if len(value) >= _MIN_SCRUB_LENGTH:
+                msg = msg.replace(value, "***")
+    return msg
+
+
 def format_config_load_error(exc: Exception) -> str:
     """Render a config load failure without echoing any input values.
 
@@ -404,6 +456,9 @@ def format_config_load_error(exc: Exception) -> str:
     field can even echo the whole parent dict, secret included. So this
     rebuilds details from ``loc``/``msg``/``type`` only, for every field:
     predicate-free, and future secret fields are covered automatically.
+    As a backstop, any ``input``/``ctx`` string echoed into ``msg`` (e.g. a
+    future ``value_error`` validator interpolating the offending value) is
+    scrubbed to ``***`` — see AGENTS.md "Secrets, Errors & Logging".
     Non-validation errors (e.g. TOML decode) carry positions/paths, not
     source values, and are rendered as-is.
     """
@@ -424,14 +479,8 @@ def format_config_load_error(exc: Exception) -> str:
         for err in errors:
             if not isinstance(err, dict):
                 continue
-            raw_loc = err.get("loc", ())
-            if isinstance(raw_loc, str):
-                loc = raw_loc or "<model>"
-            elif isinstance(raw_loc, (tuple, list)):
-                loc = ".".join(str(part) for part in raw_loc) or "<model>"
-            else:
-                loc = "<model>"
-            msg = str(err.get("msg") or "validation error")
+            loc = _format_error_loc(err.get("loc", ()))
+            msg = _scrub_error_message(str(err.get("msg") or "validation error"), err)
             err_type = err.get("type")
             parts.append(f"{loc}: {msg} [type={err_type}]" if err_type else f"{loc}: {msg}")
     except Exception:
@@ -447,7 +496,7 @@ def _log_config_load_failure(exc: Exception) -> None:
     if isinstance(exc, ValidationError):
         try:
             fields = ", ".join(
-                sorted({".".join(str(part) for part in err["loc"]) for err in exc.errors()})
+                sorted({_format_error_loc(err.get("loc", ())) for err in exc.errors()})
             )
         except Exception:
             fields = "<unknown>"
