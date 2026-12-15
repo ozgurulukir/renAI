@@ -10,12 +10,16 @@ elif (Path.cwd().parent / "src").exists():
     sys.path.insert(0, str(Path.cwd().parent / "src"))
 
 from renai.processors.orchestrator import collect_files
+from renai.processors.text_extractor import SUPPORTED_EXTENSIONS
 
 
 class MockProcessor:
     @property
     def supported_extensions(self):
-        return {".pdf", ".epub", ".mobi", ".docx", ".txt", ".md"}
+        # The production extension set, not a hand-copied subset: the
+        # benchmark must track SUPPORTED_EXTENSIONS drift automatically
+        # (pinned by tests/test_benchmark_script_smoke.py).
+        return SUPPORTED_EXTENSIONS
 
     def quarantine_contains(self, _path: Path) -> bool:
         # collect_files queries the quarantine index on every supported file;

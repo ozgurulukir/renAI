@@ -107,9 +107,10 @@ uv run renai process "path" --mode rename
 uv run renai init             # interactive setup wizard
 pytest tests/ -v              # tests
 pytest tests/ -v --cov=src/renai --cov-report=term-missing
-ruff check src/ tests/        # lint
-ruff format --check src/ tests/
+ruff check src/ tests/ scripts/   # lint
+ruff format --check src/ tests/ scripts/
 pyright src/renai             # type check
+uvx rumdl@0.2.14 check .  # markdown (pinned, matching CI)
 ```
 
 ## Checklist

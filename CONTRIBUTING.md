@@ -48,14 +48,14 @@ We use `ruff` for Python linting/formatting, `pyright` for type checking, and `r
 
 ```bash
 # Linting & Formatting (matching CI)
-uv run ruff check src/ tests/
-uv run ruff format --check src/ tests/
+uv run ruff check src/ tests/ scripts/
+uv run ruff format --check src/ tests/ scripts/
 
 # Type Checking
 uv run pyright src/renai
 
-# Markdown Linting
-rumdl check .
+# Markdown Linting (pinned version, matching CI)
+uvx rumdl@0.2.14 check .
 ```
 
 ## 🚀 Pull Request Process
