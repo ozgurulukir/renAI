@@ -52,6 +52,15 @@ class ProviderConfig(BaseModel):
             return v.strip()
         return v
 
+    # api_key is optional, so blank counts as unset (None, #385) rather
+    # than failing load like the required fields above.
+    @field_validator("api_key", mode="before")
+    @classmethod
+    def _strip_api_key(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            return v.strip() or None
+        return v
+
 
 class AppSettings(BaseSettings):
     """Application settings using Zero-Code Defaults metadata."""
@@ -323,15 +332,28 @@ class ProviderSettings(BaseSettings):
             return v.strip() or None
         return v
 
-    @field_validator("custom_api_base_url", "custom_model", mode="before")
+    @field_validator("custom_api_base_url", "custom_model", "custom_api_key", mode="before")
     @classmethod
     def _strip_custom_fields(cls, v: Any) -> Any:
         # Non-nullable: strip only. "" is already the accepted "unset"
         # value for custom_api_base_url (get_base_url falls back on falsy),
         # and custom_model stays ""-tolerant rather than aborting config
-        # load over a blank entry (#381).
+        # load over a blank entry (#381). custom_api_key follows the same
+        # rule (#385): a padded " not-required " normalizes to the sentinel
+        # and "" counts as unset at the get_api_key seam.
         if isinstance(v, str):
             return v.strip()
+        return v
+
+    # Nullable *_api_key fields: blank counts as unset (#385), matching
+    # the *_model convention above. Extra *_api_key fields (arbitrary
+    # catalog providers) have no declared validator and are normalized
+    # at the get_api_key seam instead.
+    @field_validator("deepinfra_api_key", "openrouter_api_key", "openai_api_key", mode="before")
+    @classmethod
+    def _strip_nullable_api_keys(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            return v.strip() or None
         return v
 
     def __repr_args__(self) -> Iterable[tuple[str | None, Any]]:

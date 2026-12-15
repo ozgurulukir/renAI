@@ -35,6 +35,10 @@ renAI reads provider API keys from, in order of precedence (highest first):
 2. **`secrets.toml`** in your user config directory (`<provider>_api_key` fields, e.g. `deepinfra_api_key`, `groq_api_key`, `custom_api_key`), written by the `renai init` wizard.
 3. **`settings.toml`** (`[providers.<name>].api_key` entries) for registered providers.
 
+Whitespace-only key values count as unset at every source, and surrounding whitespace is stripped
+before use — a blank higher-precedence value therefore falls through to the next source instead of
+shadowing a real key.
+
 - `CUSTOM_API_KEY` has a default sentinel value of `not-required`, intended for keyless local servers (Ollama, LM Studio, etc.). If your custom endpoint requires authentication, always set a real key — the sentinel is **not** a credential.
 
 ### Never commit keys
