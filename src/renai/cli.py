@@ -23,6 +23,7 @@ from renai.config import (
     PROVIDERS,
     app_settings,
     config_load_error,
+    format_config_load_error,
     initialize_directories,
 )
 from renai.exceptions import ConfigurationError
@@ -558,9 +559,15 @@ def process_cmd(
     # An invalid settings.toml must stop the run with a clear message naming the
     # offending field instead of silently continuing on factory defaults.
     if config_load_error is not None:
+        # format_config_load_error drops input values so a malformed
+        # *_api_key never reaches the terminal (#387).
         console.print(
             msg.Error.SETUP_FAILED.format(
-                escape(orch_msg.Error.SETTINGS_INVALID.format(config_load_error))
+                escape(
+                    orch_msg.Error.SETTINGS_INVALID.format(
+                        format_config_load_error(config_load_error)
+                    )
+                )
             )
         )
         raise typer.Exit(code=1)

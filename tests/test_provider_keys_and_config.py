@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from pydantic import ValidationError
 
 from renai.config.folder_rules import _is_path_prefix
 from renai.config.providers import _KEY_PRECEDENCE_WARNED, get_api_key
@@ -15,7 +17,9 @@ from renai.config.settings import (
     ProviderConfig,
     ProviderSettings,
     _annotate_toml_decode_error,
+    _log_config_load_failure,
     _recover_provider_registry,
+    format_config_load_error,
 )
 from renai.engines.llm import LLMEngine
 from renai.models.schemas import FallbackMode, ImageMetadata, ProcessingConfig
@@ -62,6 +66,80 @@ def test_api_keys_redacted_in_repr() -> None:
     assert secret_table not in repr(app)
     assert secret_declared not in repr(prov)
     assert secret_extra not in repr(prov)
+
+
+def test_log_config_load_failure_redacts_api_key_inputs(caplog) -> None:
+    """Malformed *_api_key values never reach the config-load log line (#387)."""
+    sentinel = "987654321"
+    with pytest.raises(ValidationError) as exc_info:
+        ProviderConfig(
+            base_url="https://api.example.com/v1", api_key=int(sentinel), default_model="gpt-4"
+        )
+    with caplog.at_level(logging.ERROR, logger="renai.config.settings"):
+        _log_config_load_failure(exc_info.value)
+    assert sentinel not in caplog.text
+    assert "api_key" in caplog.text
+    assert "string_type" in caplog.text
+    assert sentinel not in format_config_load_error(exc_info.value)
+
+
+def test_log_config_load_failure_redacts_nested_and_sibling_secrets(caplog) -> None:
+    """Nested provider keys and parent-dict inputs stay out of the log (#387)."""
+    # Nested loc: providers.openai.api_key
+    with pytest.raises(ValidationError) as exc_info:
+        AppSettings(
+            providers={
+                "openai": {
+                    "base_url": "https://api.openai.com/v1",
+                    "default_model": "gpt-4o-mini",
+                    "api_key": 123456,
+                }
+            }
+        )
+    with caplog.at_level(logging.ERROR, logger="renai.config.settings"):
+        _log_config_load_failure(exc_info.value)
+    assert "123456" not in caplog.text
+    assert "providers.openai.api_key" in caplog.text
+
+    # Missing-field error: pydantic's input is the whole parent dict, which
+    # contains a valid secret on a sibling field — must not echo it.
+    caplog.clear()
+    secret = "sk-VALID-SECRET-999"
+    with pytest.raises(ValidationError) as exc_info:
+        ProviderConfig(default_model="gpt-4", api_key=secret)
+    with caplog.at_level(logging.ERROR, logger="renai.config.settings"):
+        _log_config_load_failure(exc_info.value)
+    assert secret not in caplog.text
+    assert "base_url" in caplog.text
+
+
+def test_format_config_load_error_omits_all_input_values() -> None:
+    """Non-secret inputs are omitted too, keeping loc/msg/type only (#387)."""
+    with pytest.raises(ValidationError) as exc_info:
+        AppSettings(workers=99999)
+    rendered = format_config_load_error(exc_info.value)
+    assert "99999" not in rendered
+    assert "workers" in rendered
+    assert "less_than_equal" in rendered
+
+    # Non-validation errors (TOML/OS style) render as-is, without crashing.
+    assert format_config_load_error(RuntimeError("boom")) == "boom"
+
+
+def test_format_config_load_error_survives_broken_errors(caplog) -> None:
+    """A ValidationError whose errors() raises must not crash import-time logging (#387)."""
+    empty = ValidationError.from_exception_data("AppSettings", [])
+    assert format_config_load_error(empty) == "validation failed (no details)"
+
+    with pytest.raises(ValidationError) as exc_info:
+        ProviderSettings(openai_api_key=987654321)
+    with (
+        patch.object(ValidationError, "errors", side_effect=RuntimeError("broken")),
+        caplog.at_level(logging.ERROR, logger="renai.config.settings"),
+    ):
+        _log_config_load_failure(exc_info.value)  # must not raise
+    assert "987654321" not in caplog.text
+    assert "details unavailable" in caplog.text
 
 
 async def test_setup_engines_honors_api_key_precedence() -> None:
