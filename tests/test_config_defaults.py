@@ -257,6 +257,76 @@ class TestNewSettingsDefaults:
         assert settings.deepinfra_api_key is None
         assert settings.custom_api_key == "not-required"
 
+    def test_strip_validators_treat_bytes_like_str(self):
+        """Bytes/bytearray inputs strip like str at load, blank semantics included (#388)."""
+        # Required fields: padded bytes strip, blank bytes fail min_length.
+        padded = ProviderConfig(
+            base_url=b" https://api.example.com/v1 ", default_model=b" gpt-4 ", api_key=b" sk "
+        )
+        assert padded.base_url == "https://api.example.com/v1"
+        assert padded.default_model == "gpt-4"
+        assert padded.api_key == "sk"
+        with pytest.raises(ValidationError):
+            ProviderConfig(base_url=b" ", default_model="gpt-4")
+        with pytest.raises(ValidationError):
+            ProviderConfig(base_url="https://api.example.com/v1", default_model=b"  ")
+        # bytearray follows the same policy pydantic applies to bytes.
+        assert (
+            ProviderConfig(
+                base_url="https://api.example.com/v1",
+                default_model="gpt-4",
+                api_key=bytearray(b" sk "),
+            ).api_key
+            == "sk"
+        )
+
+        # Nullable fields: blank bytes count as unset (None).
+        assert (
+            ProviderConfig(
+                base_url="https://api.example.com/v1", default_model="gpt-4", api_key=b" "
+            ).api_key
+            is None
+        )
+        app = AppSettings(provider=b" openai ", model=b" ", vision_model=b" gpt-4o ")
+        assert app.provider == "openai"
+        assert app.model is None
+        assert app.vision_model == "gpt-4o"
+        # Non-nullable provider: blank bytes stay "" to fail closed.
+        assert AppSettings(provider=b" ").provider == ""
+
+        prov = ProviderSettings(
+            deepinfra_model=b" ",
+            openai_model=b" om ",
+            custom_model=b" ",
+            custom_api_base_url=b" http://localhost:9000/v1 ",
+            custom_api_key=b" not-required ",
+            openai_api_key=b" sk-real ",
+            deepinfra_api_key=b" ",
+        )
+        assert prov.deepinfra_model is None
+        assert prov.openai_model == "om"
+        assert prov.custom_model == ""
+        assert prov.custom_api_base_url == "http://localhost:9000/v1"
+        assert prov.custom_api_key == "not-required"
+        assert prov.openai_api_key == "sk-real"
+        assert prov.deepinfra_api_key is None
+        assert ProviderSettings(custom_api_key=b" ").custom_api_key == ""
+
+    def test_strip_validators_reject_invalid_utf8_bytes(self):
+        """Invalid UTF-8 bytes fail as ValidationError, not a raw decode crash (#388)."""
+        with pytest.raises(ValidationError):
+            ProviderConfig(base_url=b"\xff", default_model="gpt-4")
+        with pytest.raises(ValidationError):
+            ProviderConfig(
+                base_url="https://api.example.com/v1", default_model="gpt-4", api_key=b"\xff"
+            )
+        with pytest.raises(ValidationError):
+            AppSettings(model=b"\xff")
+        with pytest.raises(ValidationError):
+            ProviderSettings(openai_api_key=b"\xff")
+        with pytest.raises(ValidationError):
+            ProviderSettings(custom_api_key=b"\xff")
+
 
 def test_env_overrides_toml_precedence(tmp_path, monkeypatch):
     """Env vars take precedence over TOML config in AppSettings and ProviderSettings."""

@@ -566,6 +566,31 @@ def test_process_cmd_invalid_settings_reports_and_exits():
         assert "settings file is invalid" in printed
 
 
+def test_process_cmd_invalid_settings_redacts_api_key_input():
+    """A malformed api_key value must not reach the terminal settings error (#387)."""
+    from pydantic import ValidationError
+
+    sentinel = 987654321
+    error_details = {
+        "type": "string_type",
+        "loc": ("providers", "openai", "api_key"),
+        "input": sentinel,
+    }
+    validation_error = ValidationError.from_exception_data("AppSettings", [error_details])
+
+    with (
+        patch("renai.cli.console") as mock_console,
+        patch("renai.cli.config_load_error", validation_error),
+    ):
+        with pytest.raises(typer.Exit) as exc_info:
+            process_cmd(directory=".", mode="rename")
+        assert exc_info.value.exit_code == 1
+        printed = str(mock_console.print.call_args_list[0][0][0])
+        assert str(sentinel) not in printed
+        assert "api_key" in printed
+        assert "settings file is invalid" in printed
+
+
 def test_process_cmd_invalid_fallback_mode_exits_cleanly():
     """An invalid fallback_mode must map to a clear exit, not a raw ValueError."""
     with (
