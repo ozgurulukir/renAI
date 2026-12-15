@@ -6,11 +6,9 @@ import time
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-# Add src to path if running from root or scripts/
-if (Path.cwd() / "src").exists():
-    sys.path.insert(0, str(Path.cwd() / "src"))
-elif (Path.cwd().parent / "src").exists():
-    sys.path.insert(0, str(Path.cwd().parent / "src"))
+# Add src to path, resolved from this file so the script runs standalone
+# from any cwd (pinned by tests/test_benchmark_organize_smoke.py, #377).
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from renai.models import ProcessingResult
 from renai.models.schemas import ProcessingConfig
