@@ -293,6 +293,74 @@ async def test_move_scan_failures_moves_files_when_ocr_fails():
         assert (tmp_path / "Scan_Failures" / "broken.pdf").exists()
 
 
+def test_setup_move_folders_assigns_quarantine_flags_unconditionally(tmp_path):
+    """Re-running setup with flags off clears them — no one-way latch (#360).
+
+    The text-cache key reads these flags, so a stale ``True`` would both
+    quarantine against config and key rows under the wrong fingerprint.
+    """
+    extractor = TextExtractor(ocr_engine=MagicMock())
+
+    extractor.setup_move_folders(tmp_path, skip_ocr_checks=True, move_scan_failures=True)
+    assert extractor.skip_scan_files is True
+    assert extractor.move_scan_failures is True
+    assert extractor.quarantine.needs_scan_dir is not None
+    assert extractor.quarantine.scan_failures_dir is not None
+
+    extractor.setup_move_folders(tmp_path, skip_ocr_checks=False, move_scan_failures=False)
+    assert extractor.skip_scan_files is False
+    assert extractor.move_scan_failures is False
+    assert extractor.quarantine.needs_scan_dir is None
+    assert extractor.quarantine.scan_failures_dir is None
+
+
+@pytest.mark.asyncio
+async def test_cached_ocr_text_not_served_when_skip_scan_files_enabled():
+    """End-to-end #360: OCR text cached with skip off must miss when skip is on.
+
+    Uses the real text cache (isolated per-test by conftest): the first run
+    caches OCR text under ``skip_scan_files=False``; the second run with
+    ``skip_scan_files=True`` must not serve it and must quarantine instead.
+    """
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_path = Path(tmpdir)
+        test_file = tmp_path / "scan_me.pdf"
+        test_file.write_bytes(b"fake pdf content for cache quarantine test")
+
+        mock_ocr_engine = MagicMock()
+        mock_ocr_engine.extract_text = AsyncMock(return_value="OCR recovered text")
+
+        with patch("renai.processors.text_extractor.get_extractor") as mock_get_extractor:
+            mock_extractor = MagicMock()
+            mock_extractor.name = "pymupdf"
+            mock_extractor.extract_text = MagicMock(return_value="short")
+            mock_get_extractor.return_value = mock_extractor
+
+            first = TextExtractor(
+                ocr_engine=mock_ocr_engine,
+                extractor_name="pymupdf",
+                text_extraction="regular",
+                min_sufficient_text=100,
+            )
+            first.setup_move_folders(tmp_path, skip_ocr_checks=False)
+            first_result = await first.extract(test_file, fallback=FallbackMode.OCR)
+            assert first_result == "OCR recovered text"
+            assert test_file.exists()
+
+            second = TextExtractor(
+                ocr_engine=mock_ocr_engine,
+                extractor_name="pymupdf",
+                text_extraction="regular",
+                min_sufficient_text=100,
+            )
+            second.setup_move_folders(tmp_path, skip_ocr_checks=True)
+            second_result = await second.extract(test_file, fallback=FallbackMode.OCR)
+
+        assert second_result == ""
+        assert not test_file.exists()
+        assert (tmp_path / "Needs_Scan" / "scan_me.pdf").exists()
+
+
 @pytest.mark.asyncio
 async def test_dry_run_move_fallback_does_not_touch_filesystem():
     """Test that dry-run only logs the move-fallback and never moves files."""
