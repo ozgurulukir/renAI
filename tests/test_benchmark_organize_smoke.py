@@ -11,8 +11,11 @@ unrelated cwd. ``-S`` skips site processing, so the editable install's
 ``.pth`` (which normally puts ``src/`` on ``sys.path``) is never read;
 ``PYTHONPATH`` supplies only site-packages (third-party deps). The
 ``sys.path`` bootstrap in the script is then the only way ``renai``
-resolves. Import-only (no ``__main__`` run): the benchmark itself writes
-large temp files and is not exercised here.
+resolves. Under a non-editable install ``renai`` also lives in purelib,
+so the subprocess prints ``renai.__file__`` and the standalone test
+asserts it resolves under this repo's ``src/``. Import-only (no
+``__main__`` run): the benchmark itself writes large temp files and is
+not exercised here.
 """
 
 import os
@@ -41,7 +44,9 @@ def _run_import_in_subprocess(cwd: Path) -> subprocess.CompletedProcess:
         "module = importlib.util.module_from_spec(spec)\n"
         "sys.modules['bench_org'] = module\n"
         "spec.loader.exec_module(module)\n"
+        "import renai\n"
         "print('import-ok')\n"
+        "print(f'renai-file:{renai.__file__}')\n"
     )
     return subprocess.run(
         [sys.executable, "-S", "-c", code],
@@ -54,12 +59,28 @@ def _run_import_in_subprocess(cwd: Path) -> subprocess.CompletedProcess:
     )
 
 
+def _assert_renai_imported_from_repo_src(result: subprocess.CompletedProcess) -> None:
+    """Assert the subprocess imported ``renai`` from this repo's ``src/``."""
+    prefix = "renai-file:"
+    renai_file_line = next(
+        (line for line in result.stdout.splitlines() if line.startswith(prefix)),
+        "",
+    )
+    assert renai_file_line, result.stdout
+    renai_file = Path(renai_file_line.removeprefix(prefix)).resolve()
+    repo_src = Path(__file__).resolve().parent.parent / "src"
+    assert renai_file.is_relative_to(repo_src), (
+        f"renai imported from {renai_file}, expected under {repo_src}"
+    )
+
+
 def test_benchmark_organize_imports_standalone_in_subprocess(tmp_path):
     """The script imports ``renai`` from an unrelated cwd (#377)."""
     result = _run_import_in_subprocess(tmp_path)
 
     assert result.returncode == 0, result.stderr
     assert "import-ok" in result.stdout
+    _assert_renai_imported_from_repo_src(result)
 
 
 def test_benchmark_organize_does_not_import_renai_from_cwd(tmp_path):
@@ -72,4 +93,5 @@ def test_benchmark_organize_does_not_import_renai_from_cwd(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert "import-ok" in result.stdout
-    assert "ATTACKER-RENAI-LOADED" not in result.stdout
+    _assert_renai_imported_from_repo_src(result)
+    assert "ATTACKER-RENAI-LOADED" not in result.stdout + result.stderr
