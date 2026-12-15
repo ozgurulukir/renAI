@@ -299,6 +299,15 @@ def check_vision_model_guard(config: ProcessingConfig) -> None:
         _display_vision_missing_error(msg.Error.VISION_REASON_NOT_CONFIGURED)
         raise typer.Exit(code=1)
 
+    # An explicit model with an empty resolved provider (#378) must fail
+    # here, at the same layer guarding ("", None) — not later in the
+    # orchestrator after engine setup has begun.
+    if not config.effective_vision_provider:
+        _display_vision_missing_error(
+            msg.Error.VISION_REASON_PROVIDER_NOT_CONFIGURED.format(escape(eff_v_model))
+        )
+        raise typer.Exit(code=1)
+
     vis_ok = _vision_support_for(eff_v_model)
     if vis_ok is False:
         _display_vision_missing_error(

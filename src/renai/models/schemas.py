@@ -97,6 +97,17 @@ class ProcessingConfig(BaseModel):
         vision_provider = getattr(self, "vision_provider", None)
         vision_model = getattr(self, "vision_model", None)
 
+        # Whitespace-only counts as unset (#378): strip explicit values and
+        # write them back so the raw fields agree with the frozen pair across
+        # every entry point (construct/assign/copy/construct) — plain field
+        # validators would miss the latter three.
+        if isinstance(vision_provider, str):
+            vision_provider = vision_provider.strip() or None
+            object.__setattr__(self, "vision_provider", vision_provider)
+        if isinstance(vision_model, str):
+            vision_model = vision_model.strip() or None
+            object.__setattr__(self, "vision_model", vision_model)
+
         if vision_provider and vision_model:
             object.__setattr__(self, "effective_vision_provider", vision_provider)
             object.__setattr__(self, "effective_vision_model", vision_model)
@@ -107,17 +118,20 @@ class ProcessingConfig(BaseModel):
             get_effective_vision_provider,
         )
 
-        provider = vision_provider or get_effective_vision_provider()
+        # Resolved values get the same treatment: resolvers can return
+        # whitespace from patched/unvalidated settings (#378).
+        provider = vision_provider or (get_effective_vision_provider() or "").strip()
         object.__setattr__(self, "effective_vision_provider", provider)
         # An empty resolved provider must not delegate to
         # get_effective_vision_model: it re-resolves the provider
         # internally, breaking the resolved-exactly-once invariant and
         # potentially pairing "" with another provider's model (#373).
-        object.__setattr__(
-            self,
-            "effective_vision_model",
-            vision_model or (get_effective_vision_model(provider) if provider else None),
+        resolved_model = vision_model or (
+            get_effective_vision_model(provider) if provider else None
         )
+        if isinstance(resolved_model, str):
+            resolved_model = resolved_model.strip() or None
+        object.__setattr__(self, "effective_vision_model", resolved_model)
 
     @model_validator(mode="after")
     def _resolve_effective_vision_target(self) -> "ProcessingConfig":

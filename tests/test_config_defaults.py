@@ -64,6 +64,27 @@ class TestNewSettingsDefaults:
         with pytest.raises(ValidationError):
             AppSettings(llm_backoff_max=0)
 
+    def test_provider_model_whitespace_is_unset(self):
+        """Whitespace-only provider/model values normalize at the settings layer (#378)."""
+        settings = AppSettings(
+            provider=" openai ",
+            model=" ",
+            vision_provider=" ",
+            vision_model="  ",
+        )
+        assert settings.provider == "openai"
+        assert settings.model is None
+        assert settings.vision_provider is None
+        assert settings.vision_model is None
+
+        padded = AppSettings(vision_provider=" openai ", vision_model=" gpt-4o ")
+        assert padded.vision_provider == "openai"
+        assert padded.vision_model == "gpt-4o"
+
+        # provider is non-nullable: blank stays "" to fail closed downstream
+        # as an unknown provider instead of silently defaulting elsewhere.
+        assert AppSettings(provider=" ").provider == ""
+
 
 def test_env_overrides_toml_precedence(tmp_path, monkeypatch):
     """Env vars take precedence over TOML config in AppSettings and ProviderSettings."""
