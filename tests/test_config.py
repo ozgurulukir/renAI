@@ -725,6 +725,20 @@ class TestGetDefaultModel:
         with patch.dict("os.environ", {"CUSTOM_MODEL": "custom-llama"}, clear=True):
             assert get_default_model("unknown_provider") == "custom-llama"
 
+    def test_unknown_provider_blank_env_model_is_unset(self):
+        """Whitespace-only CUSTOM_MODEL counts as unset, not a model name (#381)."""
+        from renai.config import get_default_model
+
+        with patch.dict("os.environ", {"CUSTOM_MODEL": " "}, clear=True):
+            assert get_default_model("unknown_provider") == "llama3"
+
+    def test_unknown_provider_padded_env_model_is_stripped(self):
+        """Padded CUSTOM_MODEL is stripped before use (#381)."""
+        from renai.config import get_default_model
+
+        with patch.dict("os.environ", {"CUSTOM_MODEL": " custom-llama "}, clear=True):
+            assert get_default_model("unknown_provider") == "custom-llama"
+
 
 class TestSettingsAccessorFunctions:
     """Test accessor functions in settings.py."""
@@ -956,6 +970,22 @@ class TestGetBaseUrl:
         with patch("renai.config.provider_settings.custom_api_base_url", ""):
             with patch.dict("os.environ", {}, clear=True):
                 assert get_base_url("unknown_provider") == "http://localhost:8000/v1"
+
+    def test_get_base_url_unknown_provider_blank_env_is_unset(self):
+        """Whitespace-only CUSTOM_API_BASE_URL counts as unset (#381)."""
+        from renai.config import get_base_url
+
+        with patch("renai.config.provider_settings.custom_api_base_url", ""):
+            with patch.dict("os.environ", {"CUSTOM_API_BASE_URL": " "}, clear=True):
+                assert get_base_url("unknown_provider") == "http://localhost:8000/v1"
+
+    def test_get_base_url_unknown_provider_padded_env_is_stripped(self):
+        """Padded CUSTOM_API_BASE_URL is stripped before use (#381)."""
+        from renai.config import get_base_url
+
+        with patch("renai.config.provider_settings.custom_api_base_url", ""):
+            with patch.dict("os.environ", {"CUSTOM_API_BASE_URL": " http://env/v1 "}, clear=True):
+                assert get_base_url("unknown_provider") == "http://env/v1"
 
 
 class TestProcessingConfigModes:

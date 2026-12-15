@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pydantic import ValidationError
 
-from renai.config.settings import AppSettings
+from renai.config.settings import AppSettings, ProviderConfig, ProviderSettings
 from renai.engines.llm import LLMCallPolicy
 from renai.engines.ocr import OCREngine
 from renai.extractors import EXTRACTOR_NAMES, EXTRACTOR_REGISTRY
@@ -110,6 +110,69 @@ class TestNewSettingsDefaults:
         assert settings.model is None
         assert settings.vision_provider is None
         assert settings.vision_model is None
+
+    def test_provider_config_whitespace_is_rejected(self):
+        """Blank ProviderConfig base_url/default_model fail at load (#381)."""
+        with pytest.raises(ValidationError):
+            ProviderConfig(base_url=" ", default_model="gpt-4")
+        with pytest.raises(ValidationError):
+            ProviderConfig(base_url="https://api.example.com/v1", default_model="  ")
+
+        padded = ProviderConfig(base_url=" https://api.example.com/v1 ", default_model=" gpt-4 ")
+        assert padded.base_url == "https://api.example.com/v1"
+        assert padded.default_model == "gpt-4"
+
+    def test_provider_settings_model_whitespace_is_unset(self):
+        """ProviderSettings *_model whitespace normalizes like AppSettings (#381)."""
+        settings = ProviderSettings(
+            deepinfra_model=" ",
+            openrouter_model="  ",
+            openai_model=" ",
+            custom_model=" ",
+            custom_api_base_url=" ",
+        )
+        assert settings.deepinfra_model is None
+        assert settings.openrouter_model is None
+        assert settings.openai_model is None
+        # Non-nullable custom fields: blank stays "" (the accepted unset
+        # value), never a load-aborting validation error.
+        assert settings.custom_model == ""
+        assert settings.custom_api_base_url == ""
+
+        padded = ProviderSettings(
+            deepinfra_model=" dm ",
+            custom_model=" cm ",
+            custom_api_base_url=" http://localhost:9000/v1 ",
+        )
+        assert padded.deepinfra_model == "dm"
+        assert padded.custom_model == "cm"
+        assert padded.custom_api_base_url == "http://localhost:9000/v1"
+
+    def test_provider_settings_reject_non_string_models(self):
+        """Non-string ProviderSettings model values fail validation (#381)."""
+        with pytest.raises(ValidationError):
+            ProviderSettings(deepinfra_model=123)
+        with pytest.raises(ValidationError):
+            ProviderSettings(custom_model=None)
+
+    def test_provider_settings_whitespace_from_env_is_unset(self, tmp_path, monkeypatch):
+        """Whitespace-only bare env values normalize like direct construction (#381)."""
+        secrets_file = tmp_path / "secrets.toml"
+        secrets_file.write_text("", encoding="utf-8")
+        monkeypatch.setenv("DEEPINFRA_MODEL", " ")
+        monkeypatch.setenv("OPENROUTER_MODEL", " ")
+        monkeypatch.setenv("OPENAI_MODEL", "  ")
+        monkeypatch.setenv("CUSTOM_MODEL", " ")
+        monkeypatch.setenv("CUSTOM_API_BASE_URL", " ")
+
+        with patch("renai.config.constants.SECRETS_FILE", secrets_file):
+            settings = ProviderSettings()
+
+        assert settings.deepinfra_model is None
+        assert settings.openrouter_model is None
+        assert settings.openai_model is None
+        assert settings.custom_model == ""
+        assert settings.custom_api_base_url == ""
 
 
 def test_env_overrides_toml_precedence(tmp_path, monkeypatch):
