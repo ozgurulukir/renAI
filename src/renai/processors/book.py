@@ -99,18 +99,42 @@ class BookProcessor:
         return getattr(self.llm_engine, "model_name", "") if self.llm_engine else ""
 
     @property
+    def _active_vision_engine(self) -> LLMEngine | None:
+        """The engine that actually runs vision: ``visual_processor.llm_engine``.
+
+        Single reference behind vision identity and availability (#361).
+        ``vision_llm_engine`` remains as the construction-time snapshot it
+        was built from, but post-construction reassignment of the visual
+        processor's engine must move identity and the availability gate
+        together, so both read here. Tolerates minimal test doubles that
+        carry no visual processor at all.
+        """
+        visual_processor = getattr(self, "visual_processor", None)
+        if not visual_processor:
+            return None
+        return getattr(visual_processor, "llm_engine", None)
+
+    @property
     def vision_provider(self) -> str:
-        """Vision engine's provider; falls back to the text engine's identity."""
-        if self.vision_llm_engine:
-            return getattr(self.vision_llm_engine, "provider", self.provider)
-        return self.provider
+        """Active vision engine's provider; empty when no vision engine is attached.
+
+        The text-engine fallback happens once at construction (the visual
+        processor is built with the text engine when no dedicated vision
+        engine is configured), not here: reporting the text identity while
+        vision is detached would mislabel cache provenance and eval logs.
+        """
+        engine = self._active_vision_engine
+        if engine:
+            return getattr(engine, "provider", self.provider)
+        return ""
 
     @property
     def vision_model(self) -> str:
-        """Vision engine's model; falls back to the text engine's identity."""
-        if self.vision_llm_engine:
-            return getattr(self.vision_llm_engine, "model_name", self.model)
-        return self.model
+        """Active vision engine's model; empty when no vision engine is attached."""
+        engine = self._active_vision_engine
+        if engine:
+            return getattr(engine, "model_name", self.model)
+        return ""
 
     @staticmethod
     def _normalize_evaluate_config(config: ProcessingConfig) -> ProcessingConfig:
@@ -178,12 +202,15 @@ class BookProcessor:
     def vision_available(self) -> bool:
         """Whether a vision-capable LLM engine is attached.
 
-        Drives the vision fallback gate. Mirrors the gate's historical
-        truthiness exactly: ``vision_llm_engine`` resolves to the text engine
-        when no dedicated vision engine is configured, so this reads "an LLM
-        engine exists", not "a dedicated vision engine is configured".
+        Drives the vision fallback gate and reads the same
+        :attr:`_active_vision_engine` reference as the vision identity
+        properties (#361), so the gate and the logged identity can never
+        disagree after the visual processor's engine is reassigned. Mirrors
+        the gate's historical truthiness: with no dedicated vision engine
+        the text engine runs vision, so this reads "an LLM engine exists",
+        not "a dedicated vision engine is configured".
         """
-        return bool(self.visual_processor and self.visual_processor.llm_engine)
+        return bool(self._active_vision_engine)
 
     def _build_metadata_request(
         self,

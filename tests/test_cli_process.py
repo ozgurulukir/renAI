@@ -394,16 +394,20 @@ def test_check_vision_model_guard_non_vision_model_aborts():
 
 
 def test_check_vision_model_guard_passes_when_no_vision_needed():
-    """Non-vision configs skip the guard entirely — even with no vision model set."""
+    """Non-vision configs skip the guard entirely — even with no vision model set.
+
+    The config is built before the patch: the effective vision pair is
+    frozen at construction (#362), so the guard itself must not consult
+    the settings resolver at call time.
+    """
     from renai.cli import check_vision_model_guard
 
+    config = _config_for_guard(fallback_mode=FallbackMode.OCR, rename_images=False)
     with (
         patch("renai.config.get_effective_vision_model") as mock_effective,
         patch("renai.cli.console.print") as mock_print,
     ):
-        check_vision_model_guard(
-            _config_for_guard(fallback_mode=FallbackMode.OCR, rename_images=False)
-        )
+        check_vision_model_guard(config)
     mock_effective.assert_not_called()
     mock_print.assert_not_called()
 

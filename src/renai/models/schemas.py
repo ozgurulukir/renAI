@@ -2,7 +2,7 @@ import re
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class FallbackMode(StrEnum):
@@ -74,6 +74,41 @@ class ProcessingConfig(BaseModel):
     llm_backoff_initial: float = Field(default=2.0, gt=0)
     llm_backoff_max: float = Field(default=60.0, gt=0)
 
+    # Effective vision target, resolved once at population time (#362) and
+    # frozen for the instance's lifetime: excluded from serialization so the
+    # derived pair never leaks into model_dump, but carried by model_copy.
+    effective_vision_provider: str = Field(default="", exclude=True)
+    effective_vision_model: str | None = Field(default=None, exclude=True)
+
+    @model_validator(mode="after")
+    def _resolve_effective_vision_target(self) -> "ProcessingConfig":
+        """Freeze the effective vision provider/model pair at construction (#362).
+
+        Single population path: the CLI guard, the warning panel and
+        ``setup_engines`` all read these frozen fields instead of
+        re-resolving the mutable settings singleton at call time, so two
+        reads of one instance can never disagree and the provider is
+        resolved exactly once. Precedence mirrors the former properties:
+        an explicit config value wins; otherwise settings resolve it, with
+        the model chained through the resolved provider (the stored
+        settings model only applies when it belongs to that provider).
+        A fully explicit pair never consults settings at all.
+        """
+        if self.vision_provider and self.vision_model:
+            self.effective_vision_provider = self.vision_provider
+            self.effective_vision_model = self.vision_model
+            return self
+
+        from renai.config import (  # lazy: config <-> models cycle
+            get_effective_vision_model,
+            get_effective_vision_provider,
+        )
+
+        provider = self.vision_provider or get_effective_vision_provider()
+        self.effective_vision_provider = provider
+        self.effective_vision_model = self.vision_model or get_effective_vision_model(provider)
+        return self
+
     @classmethod
     def from_app_settings(cls, **overrides: Any) -> "ProcessingConfig":
         """Build a config from app_settings defaults, with explicit overrides on top.
@@ -91,6 +126,9 @@ class ProcessingConfig(BaseModel):
         - ``skip_ocr_checks`` is derived from ``skip_needs_ocr``. Callers that
           must keep it off regardless of settings (evaluate mode) pass
           ``skip_ocr_checks=False`` explicitly.
+        - The effective vision pair is frozen by
+          ``_resolve_effective_vision_target`` when this constructor runs,
+          so the returned instance never re-reads settings at call time.
         """
         from renai.config import app_settings  # lazy: avoid config <-> models import cycle
 
@@ -157,29 +195,6 @@ class ProcessingConfig(BaseModel):
         duplicated across the CLI guards and the orchestrator.
         """
         return self.fallback_mode == FallbackMode.VISION or self.rename_images
-
-    @property
-    def effective_vision_provider(self) -> str:
-        """Resolved vision provider: explicit override, else the main provider (SSoT).
-
-        Single source of truth for the precedence previously duplicated across
-        the CLI warning panel, the CLI vision guard, and ``setup_engines``.
-        """
-        from renai.config import get_effective_vision_provider  # lazy: config <-> models cycle
-
-        return self.vision_provider or get_effective_vision_provider()
-
-    @property
-    def effective_vision_model(self) -> str | None:
-        """Resolved vision model: explicit override, else the effective provider's model (SSoT).
-
-        ``get_effective_vision_model`` only honors a stored ``vision_model``
-        that belongs to the effective provider, so the resolution must chain
-        through :attr:`effective_vision_provider`.
-        """
-        from renai.config import get_effective_vision_model  # lazy: config <-> models cycle
-
-        return self.vision_model or get_effective_vision_model(self.effective_vision_provider)
 
 
 _LANGUAGE_ALIASES: dict[str, str] = {
