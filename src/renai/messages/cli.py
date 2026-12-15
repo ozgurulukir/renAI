@@ -84,6 +84,10 @@ class Error:
         "Vision model is not configured. Image processing or vision fallback\n"
         "requires a vision model."
     )
+    VISION_REASON_PROVIDER_NOT_CONFIGURED = (
+        "Vision model '{}' is configured but no vision provider is set. "
+        "Image processing or vision fallback requires a vision provider."
+    )
     VISION_REASON_NOT_SUPPORTED = "Selected vision model '{}' does not support vision modalities."
     FALLBACK_NONE_REJECTED = (
         "[bold red]Error:[/bold red] '--fallback-mode none' is not a selectable option.\n"

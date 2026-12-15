@@ -427,6 +427,43 @@ def test_check_vision_model_guard_passes_with_supported_config_model():
     mock_print.assert_not_called()
 
 
+def test_check_vision_model_guard_missing_provider_with_model_aborts():
+    """An explicit model with an empty resolved provider aborts at the guard (#378)."""
+    from renai.cli import check_vision_model_guard
+
+    with (
+        patch("renai.config.get_effective_vision_provider", return_value=""),
+        patch("renai.utils.models_dev.is_vision_supported", return_value=True) as mock_support,
+        patch("renai.cli.console.print") as mock_print,
+    ):
+        with pytest.raises(typer.Exit) as exc_info:
+            check_vision_model_guard(
+                _config_for_guard(fallback_mode=FallbackMode.VISION, vision_model="gpt-4o")
+            )
+        assert exc_info.value.exit_code == 1
+        assert mock_print.call_count == 1
+        panel_text = str(mock_print.call_args[0][0].renderable)
+        assert "no vision provider is set" in panel_text
+        assert "gpt-4o" in panel_text
+        mock_support.assert_not_called()
+
+
+def test_check_vision_model_guard_passes_when_no_vision_needed_with_empty_provider():
+    """Stale ("", model) config must not break text-only runs (#378)."""
+    from renai.cli import check_vision_model_guard
+
+    with patch("renai.config.get_effective_vision_provider", return_value=""):
+        config = _config_for_guard(
+            fallback_mode=FallbackMode.OCR, rename_images=False, vision_model="gpt-4o"
+        )
+    assert config.effective_vision_provider == ""
+    assert config.effective_vision_model == "gpt-4o"
+
+    with patch("renai.cli.console.print") as mock_print:
+        check_vision_model_guard(config)
+    mock_print.assert_not_called()
+
+
 def test_vision_support_lookup_failure_degrades_and_warns_once(caplog):
     """A catalog lookup failure degrades to None and warns once per process.
 

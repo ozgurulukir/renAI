@@ -19,7 +19,7 @@ import logging
 from collections.abc import Iterable
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -237,6 +237,26 @@ class AppSettings(BaseSettings):
         extra="ignore",
         toml_file=(SETTINGS_DEFAULT_FILE, SETTINGS_USER_FILE),
     )
+
+    # Whitespace-only provider/model values count as unset (#378), matching
+    # the empty-string convention: "" already means "not set" for the
+    # nullable fields, so " " must not freeze into a nonsense pair.
+    @field_validator("model", "vision_provider", "vision_model", mode="before")
+    @classmethod
+    def _strip_nullable_provider_model(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            return v.strip() or None
+        return v
+
+    @field_validator("provider", mode="before")
+    @classmethod
+    def _strip_provider(cls, v: Any) -> Any:
+        # Non-nullable: a blank provider stays "" so downstream validation
+        # fails closed on an unknown provider instead of silently
+        # defaulting to an unrelated one.
+        if isinstance(v, str):
+            return v.strip()
+        return v
 
     @classmethod
     def settings_customise_sources(
