@@ -987,6 +987,38 @@ class TestGetBaseUrl:
             with patch.dict("os.environ", {"CUSTOM_API_BASE_URL": " http://env/v1 "}, clear=True):
                 assert get_base_url("unknown_provider") == "http://env/v1"
 
+    def test_get_base_url_unknown_provider_blank_field_env_wins_stripped(self):
+        """Whitespace-only custom_api_base_url counts as unset (#381)."""
+        from renai.config import get_base_url
+
+        with patch("renai.config.provider_settings.custom_api_base_url", " "):
+            with patch.dict("os.environ", {"CUSTOM_API_BASE_URL": " http://env/v1 "}, clear=True):
+                assert get_base_url("unknown_provider") == "http://env/v1"
+
+    def test_get_base_url_unknown_provider_padded_field_is_stripped(self):
+        """Padded custom_api_base_url is stripped and wins over env (#381)."""
+        from renai.config import get_base_url
+
+        with patch("renai.config.provider_settings.custom_api_base_url", " http://field/v1 "):
+            with patch.dict("os.environ", {"CUSTOM_API_BASE_URL": "http://env/v1"}, clear=True):
+                assert get_base_url("unknown_provider") == "http://field/v1"
+
+    def test_get_base_url_unknown_provider_non_string_field_falls_back_to_env(self):
+        """Non-string custom_api_base_url counts as unset, not AttributeError (#381)."""
+        from renai.config import get_base_url
+
+        with patch("renai.config.provider_settings.custom_api_base_url", 123):
+            with patch.dict("os.environ", {"CUSTOM_API_BASE_URL": " http://env/v1 "}, clear=True):
+                assert get_base_url("unknown_provider") == "http://env/v1"
+
+    def test_get_base_url_unknown_provider_non_string_field_falls_back_to_default(self):
+        """Non-string custom_api_base_url with no env falls back to localhost (#381)."""
+        from renai.config import get_base_url
+
+        with patch("renai.config.provider_settings.custom_api_base_url", 123):
+            with patch.dict("os.environ", {}, clear=True):
+                assert get_base_url("unknown_provider") == "http://localhost:8000/v1"
+
 
 class TestProcessingConfigModes:
     """Test that ProcessingConfig accepts every CLI-selectable processing mode."""

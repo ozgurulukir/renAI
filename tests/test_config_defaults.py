@@ -117,6 +117,10 @@ class TestNewSettingsDefaults:
             ProviderConfig(base_url=" ", default_model="gpt-4")
         with pytest.raises(ValidationError):
             ProviderConfig(base_url="https://api.example.com/v1", default_model="  ")
+        with pytest.raises(ValidationError):
+            ProviderConfig(base_url=123, default_model="gpt-4")
+        with pytest.raises(ValidationError):
+            ProviderConfig(base_url="https://api.example.com/v1", default_model=None)
 
         padded = ProviderConfig(base_url=" https://api.example.com/v1 ", default_model=" gpt-4 ")
         assert padded.base_url == "https://api.example.com/v1"
