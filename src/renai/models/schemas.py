@@ -151,8 +151,17 @@ class ProcessingConfig(BaseModel):
 
         Plain ``model_copy`` bypasses validators, so without this a copy
         with a new ``vision_provider``/``vision_model`` would silently keep
-        the stale frozen pair.
+        the stale frozen pair. Overriding ``effective_*`` directly is
+        rejected for parity with ``__setattr__``: pydantic writes the
+        update straight into ``__dict__``, bypassing the read-only guard.
         """
+        if update:
+            for name in ("effective_vision_provider", "effective_vision_model"):
+                if name in update:
+                    raise AttributeError(
+                        f"{name} is derived at construction and read-only; "
+                        "set vision_provider/vision_model instead."
+                    )
         copied = super().model_copy(update=dict(update) if update is not None else None, deep=deep)
         if update and ("vision_provider" in update or "vision_model" in update):
             copied._freeze_effective_vision_target()
@@ -164,12 +173,15 @@ class ProcessingConfig(BaseModel):
     ) -> "ProcessingConfig":
         """Construct without validation, still freezing the effective pair.
 
-        ``model_construct`` bypasses validators entirely; freeze here
-        unless the caller explicitly supplied the derived pair.
+        ``model_construct`` bypasses validators entirely, so freeze here
+        unconditionally — matching normal construction, which overwrites
+        any supplied ``effective_*`` values with the pair resolved from
+        ``vision_provider``/``vision_model`` and settings. Skipping the
+        freeze when one derived field was supplied would leave the other
+        at its default instead of resolving it.
         """
         obj = super().model_construct(_fields_set, **values)
-        if "effective_vision_provider" not in values and "effective_vision_model" not in values:
-            obj._freeze_effective_vision_target()
+        obj._freeze_effective_vision_target()
         return obj
 
     @classmethod

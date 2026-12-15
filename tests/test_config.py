@@ -1430,6 +1430,18 @@ class TestProcessingConfigEffectiveVisionTarget:
         assert copied.effective_vision_model == "gpt-4o-mini"
         assert config.effective_vision_model == "gpt-4o"
 
+    def test_model_copy_with_effective_update_is_rejected(self):
+        """model_copy(update=effective_*) must not bypass the read-only guard."""
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        config = ProcessingConfig(vision_provider="openai", vision_model="gpt-4o")
+
+        # Act / Assert
+        for name in ("effective_vision_provider", "effective_vision_model"):
+            with pytest.raises(AttributeError, match="read-only"):
+                config.model_copy(update={name: "hacked"})
+
     def test_vision_assignment_refreezes_and_effective_pair_is_readonly(self):
         """Assigning vision_* re-freezes; assigning effective_* is rejected."""
         # Arrange
@@ -1456,6 +1468,27 @@ class TestProcessingConfigEffectiveVisionTarget:
         # Assert
         assert config.effective_vision_provider == "openai"
         assert config.effective_vision_model == "gpt-4o"
+
+    def test_model_construct_with_single_effective_field_still_freezes_pair(self):
+        """Supplying only one derived field must not leave the other unresolved.
+
+        Normal construction overwrites any supplied ``effective_*`` values
+        with the pair resolved from the vision inputs/settings, so
+        ``model_construct`` freezes unconditionally too.
+        """
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        with (
+            patch("renai.config.get_effective_vision_provider", return_value="deepinfra"),
+            patch("renai.config.get_effective_vision_model", return_value="llama-vision"),
+        ):
+            # Act
+            config = ProcessingConfig.model_construct(effective_vision_model="stale")
+
+            # Assert: both fields resolved, the supplied stale value overwritten
+            assert config.effective_vision_provider == "deepinfra"
+            assert config.effective_vision_model == "llama-vision"
 
     def test_from_app_settings_provider_override_drops_stored_model(self):
         """Provider-only override must not inherit the stored settings model.

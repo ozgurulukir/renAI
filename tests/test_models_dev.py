@@ -357,6 +357,33 @@ def test_offline_lookups_do_not_refetch_catalog_within_failure_ttl(tmp_path, cap
     assert len(_unavailable_warning_records(caplog)) == 1
 
 
+def test_queued_caller_reuses_fresh_cache_written_by_lock_winner(tmp_path):
+    """A caller queued on the fetch lock reuses the winner's fresh cache.
+
+    Simulates the queued caller without threads: its pre-lock freshness
+    check runs before the winner writes the cache (``False``), and its
+    in-lock recheck runs after (``True``), so it must serve the fresh
+    cache instead of paying for a second fetch round.
+    """
+    cache_file = tmp_path / "models_dev_cache.json"
+    payload = {
+        "models": {"openai/gpt-4o": {"modalities": {"input": ["text", "image"]}}},
+        "providers": {"openai": {"id": "openai", "npm": "@ai-sdk/openai"}},
+    }
+    _write_catalog_cache(cache_file, payload)
+
+    with (
+        patch("renai.utils.models_dev.CACHE_FILE", cache_file),
+        patch("renai.utils.models_dev._cache_is_fresh", side_effect=[False, True]),
+        patch("renai.utils.models_dev._fetch_catalog_json", return_value=None) as fetch_catalog,
+        patch("renai.utils.models_dev._fetch_models_json", return_value=None) as fetch_models,
+    ):
+        assert get_full_catalog(openai_only=False) == payload
+
+    fetch_catalog.assert_not_called()
+    fetch_models.assert_not_called()
+
+
 def test_force_refresh_bypasses_fetch_failure_ttl(tmp_path):
     """An explicit refresh always retries, even inside the failure TTL (#369)."""
     cache_file = tmp_path / "models_dev_cache.json"

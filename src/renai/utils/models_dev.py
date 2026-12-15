@@ -193,6 +193,13 @@ def _cache_is_fresh() -> bool:
         return False
 
 
+def _fresh_cached_catalog(force_refresh: bool = False) -> dict:
+    """Parsed cache when fresh and not forced, else {} (single-flight recheck)."""
+    if force_refresh or not _cache_is_fresh():
+        return {}
+    return _load_cached_catalog_parsed(str(CACHE_FILE))[0]
+
+
 def _get_raw_catalog(force_refresh: bool = False) -> dict:
     """Fetch raw catalog from cache or remote endpoint."""
     try:
@@ -202,15 +209,12 @@ def _get_raw_catalog(force_refresh: bool = False) -> dict:
         # persistently failing write diagnosable without noisy stderr output.
         logger.debug("Could not create models.dev cache directory: %s", e)
 
-    if force_refresh or not _cache_is_fresh():
-        # ``force_refresh`` bypasses the memoized read entirely (used only for an
-        # explicit refresh, never in the wizard path) and falls through to the
-        # fresh-load/remote-fetch logic below. An expired cache is treated the
-        # same way so a refresh is attempted; the final fallback below still
-        # serves the stale file when the network is unavailable.
-        cached: dict = {}
-    else:
-        cached = _load_cached_catalog_parsed(str(CACHE_FILE))[0]
+    # ``force_refresh`` bypasses the memoized read entirely (used only for an
+    # explicit refresh, never in the wizard path) and falls through to the
+    # fresh-load/remote-fetch logic below. An expired cache is treated the
+    # same way so a refresh is attempted; the final fallback below still
+    # serves the stale file when the network is unavailable.
+    cached = _fresh_cached_catalog(force_refresh)
 
     if cached:
         return cached
@@ -220,8 +224,13 @@ def _get_raw_catalog(force_refresh: bool = False) -> dict:
     # panel, and each lookup would otherwise pay two 6s HTTP attempts.
     # ``force_refresh`` bypasses the memo; a success clears it. The fetch
     # round is single-flight: concurrent callers queue on the lock and
-    # recheck the memo, so only one round of HTTP happens per TTL window.
+    # recheck the fresh cache and the memo, so a queued caller reuses the
+    # lock winner's freshly written cache (or its memoized failure)
+    # instead of paying for a second round.
     with _catalog_fetch_lock:
+        cached = _fresh_cached_catalog(force_refresh)
+        if cached:
+            return cached
         if force_refresh or not _fetch_failure_is_recent():
             # Try fetching catalog.json first
             data = _fetch_catalog_json()
