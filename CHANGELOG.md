@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Text cache keys now fingerprint `min_sufficient_text` and `max_text_read_size`, so changing either re-extracts instead of serving stale text (one-time text-cache invalidation on upgrade).
 - `process` no longer crashes with a raw `ValueError` traceback when `fallback_mode` in settings is invalid while a valid `--fallback-mode` CLI flag is given; it now shows the friendly setup-failed panel like other config errors.
 - `scripts/benchmark_script.py` now resolves `src/` from `__file__` instead of the current working directory, so standalone runs work from any cwd outside the repo root (issue #374).
+- `scripts/benchmark_organize.py` now resolves `src/` from `__file__` instead of the current working directory, so standalone runs work from any cwd and a `src/renai` planted under the cwd cannot shadow the real package (issue #377).
 - Whitespace-only vision provider/model values now count as unset instead of freezing into a nonsense pair such as `(" ", "<default model>")`: `ProcessingConfig` strips explicit and resolved values at freeze time (covering construction, assignment, `model_copy`, and `model_construct`), and `AppSettings` strips `provider`/`model`/`vision_provider`/`vision_model` at load. An explicit vision model with an empty resolved provider is now rejected by the CLI vision guard with a message naming the missing provider, instead of failing later in the orchestrator (issue #378).
 
 ### Deprecated
