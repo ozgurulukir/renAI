@@ -1294,6 +1294,42 @@ class TestProcessingConfigEffectiveVisionTarget:
             assert config.effective_vision_provider == "deepinfra"
             mock_provider_resolve.assert_called_once_with()
 
+    def test_empty_string_vision_values_are_treated_as_unset(self):
+        """Empty strings freeze like None: resolvers supply the missing half (#373)."""
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        with (
+            patch(
+                "renai.config.get_effective_vision_provider", return_value="deepinfra"
+            ) as mock_provider_resolve,
+            patch(
+                "renai.config.get_effective_vision_model", return_value="llama-vision"
+            ) as mock_model_resolve,
+        ):
+            # Act / Assert: both empty resolves the full pair from settings
+            both_empty = ProcessingConfig(vision_provider="", vision_model="")
+            assert both_empty.effective_vision_provider == "deepinfra"
+            assert both_empty.effective_vision_model == "llama-vision"
+            mock_provider_resolve.assert_called_once_with()
+            mock_model_resolve.assert_called_once_with("deepinfra")
+
+            # Act / Assert: explicit provider, empty model chains through it
+            mock_provider_resolve.reset_mock()
+            mock_model_resolve.reset_mock()
+            provider_only = ProcessingConfig(vision_provider="openrouter", vision_model="")
+            assert provider_only.effective_vision_provider == "openrouter"
+            assert provider_only.effective_vision_model == "llama-vision"
+            mock_provider_resolve.assert_not_called()
+            mock_model_resolve.assert_called_once_with("openrouter")
+
+            # Act / Assert: empty provider, explicit model keeps the model
+            mock_model_resolve.reset_mock()
+            model_only = ProcessingConfig(vision_provider="", vision_model="gpt-4o")
+            assert model_only.effective_vision_provider == "deepinfra"
+            assert model_only.effective_vision_model == "gpt-4o"
+            mock_model_resolve.assert_not_called()
+
     def test_effective_vision_model_returns_explicit_override(self):
         """A config-level vision_model wins; the settings model resolver is not consulted."""
         # Arrange
@@ -1331,6 +1367,35 @@ class TestProcessingConfigEffectiveVisionTarget:
             assert config.effective_vision_model == "openai/gpt-4-vision"
             mock_model_resolve.assert_called_once_with("openrouter")
             mock_provider_resolve.assert_not_called()
+
+    def test_empty_resolved_provider_does_not_reresolve_for_model(self):
+        """A provider resolving to "" must not trigger a second resolution (#373).
+
+        ``get_effective_vision_model("")`` re-resolves the provider
+        internally, so the frozen pair could pair an empty provider with
+        another provider's model. With no provider there is no model to
+        chain through: the pair is ``("", None)`` and the model resolver
+        is never consulted.
+        """
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        with (
+            patch(
+                "renai.config.get_effective_vision_provider", return_value=""
+            ) as mock_provider_resolve,
+            patch(
+                "renai.config.get_effective_vision_model", return_value="deepinfra-model"
+            ) as mock_model_resolve,
+        ):
+            # Act
+            config = ProcessingConfig()
+
+            # Assert
+            assert config.effective_vision_provider == ""
+            assert config.effective_vision_model is None
+            mock_provider_resolve.assert_called_once_with()
+            mock_model_resolve.assert_not_called()
 
     def test_effective_vision_target_composes_real_settings(self):
         """Composes both resolvers against real settings, honoring the belonging rule.
@@ -1456,6 +1521,68 @@ class TestProcessingConfigEffectiveVisionTarget:
         # Act / Assert: the derived pair itself cannot be assigned
         with pytest.raises(AttributeError, match="read-only"):
             config.effective_vision_model = "hacked"
+
+    def test_vision_provider_assignment_refreezes_pair(self):
+        """Assigning vision_provider re-freezes symmetrically to vision_model (#373)."""
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        with patch(
+            "renai.config.get_effective_vision_model", return_value="llama-vision"
+        ) as mock_model_resolve:
+            config = ProcessingConfig(vision_provider="openai", vision_model=None)
+            mock_model_resolve.assert_called_once_with("openai")
+            mock_model_resolve.reset_mock()
+
+            # Act
+            config.vision_provider = "deepinfra"
+
+            # Assert
+            assert config.effective_vision_provider == "deepinfra"
+            assert config.effective_vision_model == "llama-vision"
+            mock_model_resolve.assert_called_once_with("deepinfra")
+
+            # Assert: the derived provider itself cannot be assigned either
+            with pytest.raises(AttributeError, match="read-only"):
+                config.effective_vision_provider = "hacked"
+
+    def test_vision_provider_assignment_keeps_explicit_model(self):
+        """An explicit vision_model survives a provider-only reassignment (#373).
+
+        Mirrors construction with a fully explicit pair: only the assigned
+        half changes, the explicit model is kept as-is.
+        """
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        config = ProcessingConfig(vision_provider="openai", vision_model="gpt-4o")
+
+        # Act
+        config.vision_provider = "deepinfra"
+
+        # Assert
+        assert config.effective_vision_provider == "deepinfra"
+        assert config.effective_vision_model == "gpt-4o"
+
+    def test_model_copy_with_vision_provider_update_refreezes_pair(self):
+        """model_copy(update=vision_provider) must not keep the stale frozen pair (#373)."""
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        with patch(
+            "renai.config.get_effective_vision_model", return_value="llama-vision"
+        ) as mock_model_resolve:
+            config = ProcessingConfig(vision_provider="openai", vision_model=None)
+            mock_model_resolve.reset_mock()
+
+            # Act
+            copied = config.model_copy(update={"vision_provider": "deepinfra"})
+
+            # Assert
+            assert copied.effective_vision_provider == "deepinfra"
+            assert copied.effective_vision_model == "llama-vision"
+            mock_model_resolve.assert_called_once_with("deepinfra")
+            assert config.effective_vision_provider == "openai"
 
     def test_model_construct_freezes_effective_pair(self):
         """model_construct bypasses validators but must still freeze the pair."""

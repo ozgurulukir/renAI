@@ -46,7 +46,7 @@ class BookProcessor:
         self.ocr_engine = ocr_engine
         self.config = self._normalize_evaluate_config(config)
         self.llm_engine = llm_engine
-        self.vision_llm_engine = vision_llm_engine or llm_engine
+        self.vision_llm_engine = vision_llm_engine if vision_llm_engine is not None else llm_engine
         self.target_length = config.text_length
         self.extractor_name = config.extractor
         # Resolved once at construction so the extractor never reads the
@@ -91,12 +91,12 @@ class BookProcessor:
     @property
     def provider(self) -> str:
         """Text engine's provider, read live from the engine (no snapshot)."""
-        return getattr(self.llm_engine, "provider", "") if self.llm_engine else ""
+        return getattr(self.llm_engine, "provider", "") if self.llm_engine is not None else ""
 
     @property
     def model(self) -> str:
         """Text engine's model, read live from the engine (no snapshot)."""
-        return getattr(self.llm_engine, "model_name", "") if self.llm_engine else ""
+        return getattr(self.llm_engine, "model_name", "") if self.llm_engine is not None else ""
 
     @property
     def _active_vision_engine(self) -> LLMEngine | None:
@@ -463,7 +463,7 @@ class BookProcessor:
             file_path, file_hash=file_hash, fallback=fallback, dry_run=dry_run
         )
 
-        if self.llm_engine and text and text.strip():
+        if self.llm_engine is not None and text and text.strip():
             metadata = await self.llm_engine.get_book_metadata(
                 text, allowed_categories=doc_categories, context_name=file_path.name
             )

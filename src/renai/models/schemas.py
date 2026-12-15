@@ -109,10 +109,14 @@ class ProcessingConfig(BaseModel):
 
         provider = vision_provider or get_effective_vision_provider()
         object.__setattr__(self, "effective_vision_provider", provider)
+        # An empty resolved provider must not delegate to
+        # get_effective_vision_model: it re-resolves the provider
+        # internally, breaking the resolved-exactly-once invariant and
+        # potentially pairing "" with another provider's model (#373).
         object.__setattr__(
             self,
             "effective_vision_model",
-            vision_model or get_effective_vision_model(provider),
+            vision_model or (get_effective_vision_model(provider) if provider else None),
         )
 
     @model_validator(mode="after")
