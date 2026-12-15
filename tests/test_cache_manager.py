@@ -821,6 +821,8 @@ def test_text_settings_fingerprint_sensitivity():
         ("max_text_read_size", 500000),
         ("ocr_enhanced", True),
         ("use_mutool", True),
+        ("skip_scan_files", True),
+        ("move_scan_failures", True),
     ):
         assert text_settings_fingerprint(**{**base, field: changed}) != reference, field
 
