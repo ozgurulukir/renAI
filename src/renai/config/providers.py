@@ -78,9 +78,16 @@ def _secret_api_key(prov, provider: str) -> str | None:
         extra = getattr(prov, "model_extra", None)
         if isinstance(extra, dict):
             value = extra.get(key_name)
+    # Blank counts as unset (#385): strip before the sentinel comparison so
+    # a padded " not-required " is recognized, and a whitespace-only value
+    # does not shadow lower-precedence sources. Non-string values (possible
+    # via model_construct/patching) count as unset, mirroring get_base_url.
+    if not isinstance(value, str):
+        return None
+    value = value.strip() or None
     if provider == "custom" and value == _CUSTOM_KEY_SENTINEL:
         return None
-    return value or None
+    return value
 
 
 def get_api_key(provider: str) -> str | None:
@@ -91,10 +98,14 @@ def get_api_key(provider: str) -> str | None:
     logged once per provider when several sources are set at once.
     """
     app, prov = _get_settings()
-    env_key = os.getenv(f"{provider.upper()}_API_KEY")
+    # Blank counts as unset (#385): normalize every source before precedence
+    # selection, so a whitespace-only env value neither shadows a real key
+    # nor triggers the multi-source warning below.
+    env_key = (os.getenv(f"{provider.upper()}_API_KEY") or "").strip() or None
     secret_key = _secret_api_key(prov, provider)
-    table_key = app.providers[provider].api_key if provider in app.providers else None
-    table_key = table_key or None
+    raw_table_key = app.providers[provider].api_key if provider in app.providers else None
+    # Non-string table keys count as unset, mirroring get_base_url (#381).
+    table_key = raw_table_key.strip() or None if isinstance(raw_table_key, str) else None
 
     sources = [
         (env_key, "environment"),
