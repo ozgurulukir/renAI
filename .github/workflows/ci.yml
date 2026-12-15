@@ -107,16 +107,18 @@ jobs:
 
       # Pinned rumdl version: CI must reproduce the exact checker contributors
       # run locally (AGENTS.md / CONTRIBUTING.md pin the same version).
-      # Bump deliberately — Dependabot does not see a uvx pin. No uv cache:
-      # rumdl is not in uv.lock, so a lock-keyed cache would never refresh.
+      # Bump deliberately — Dependabot does not see a uvx pin. No lock-keyed
+      # cache configured: rumdl is not in uv.lock, so a lock-keyed cache would
+      # never refresh.
       - name: Run rumdl (Markdown linting)
         run: uvx rumdl@0.2.14 check .
 
   test-macos:
     # Folder-rule path matching is platform-sensitive (macOS case folding in
     # config/folder_rules.py); Ubuntu CI cannot catch APFS/normcase drift.
-    # Subset job: only the platform-sensitive suites, to keep the slower
-    # macOS runners cheap (#368).
+    # test_folder_rules.py is the real APFS coverage; the provider-keys suite
+    # is included as a related config suite (one mocked darwin case).
+    # Subset job: only these suites, to keep the slower macOS runners cheap (#368).
     runs-on: macos-latest
     timeout-minutes: 15
 

@@ -100,7 +100,7 @@ CI workflow (`.github/workflows/ci.yml`) runs on `push` (`main`, `develop`) and 
 
 - **test**: `uv sync --frozen --group test` -> `uv run pytest tests/ -v --tb=short --cov=src/renai --cov-report=xml --cov-report=term-missing --cov-fail-under=90` (with `mupdf-tools` installed).
 - **lint**: `uv sync --frozen --group lint` -> `uv run ruff check src/ tests/ scripts/` + `uv run ruff format --check src/ tests/ scripts/` + `uv run pyright src/renai`.
-- **test-macos**: platform-sensitive subset (`tests/test_folder_rules.py`, `tests/test_provider_keys_and_config.py`) on `macos-latest`, covering APFS case-folding behavior Ubuntu CI cannot reproduce.
+- **test-macos**: macOS subset (`tests/test_folder_rules.py`, `tests/test_provider_keys_and_config.py`) on `macos-latest`; `test_folder_rules.py` provides the APFS case-folding coverage Ubuntu CI cannot reproduce, and the provider-keys suite is included as a related config suite.
 - **build**: `uv build` (verified clean `sdist` allowlist in `pyproject.toml`, wheel install + `renai --help`, bundled `prompts/*.txt` and `config/*.default.toml`).
 - **Markdown**: `uvx rumdl@0.2.14 check .` (rules in `.rumdl.toml`; version pinned so CI and local runs agree).
 
