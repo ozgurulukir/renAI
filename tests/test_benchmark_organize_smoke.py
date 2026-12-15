@@ -83,7 +83,7 @@ def _assert_renai_imported_from_repo_src(result: subprocess.CompletedProcess) ->
     )
     assert renai_file_line, result.stdout
     renai_file = Path(renai_file_line.removeprefix(prefix)).resolve()
-    repo_src = Path(__file__).resolve().parent.parent / "src"
+    repo_src = _REPO_ROOT / "src"
     assert renai_file.is_relative_to(repo_src), (
         f"renai imported from {renai_file}, expected under {repo_src}"
     )
@@ -113,7 +113,13 @@ def test_benchmark_organize_does_not_import_renai_from_cwd(tmp_path):
 
 
 def _assert_help_output(result: subprocess.CompletedProcess) -> None:
-    """``--help`` exits 0 after the bootstrap, without running the benchmark."""
+    """``--help`` exits 0 after the bootstrap, without running the benchmark.
+
+    Assumes an editable install: under ``-S`` the ``.pth`` is skipped so
+    CI (editable) pins the bootstrap; under a non-editable install
+    purelib could satisfy the import vacuously — the import tests'
+    ``renai.__file__`` assertion is the pin there.
+    """
     assert result.returncode == 0, result.stderr
     assert "Usage:" in result.stdout
     # Marker absence is load-bearing: if --help handling regresses, the
@@ -125,6 +131,14 @@ def test_benchmark_organize_direct_invocation_relative_help(tmp_path):
     """``python scripts/benchmark_organize.py --help`` resolves ``src/`` (#382)."""
     result = _run_in_subprocess(
         ["scripts/benchmark_organize.py", "--help"], cwd=_REPO_ROOT, home=tmp_path
+    )
+    _assert_help_output(result)
+
+
+def test_benchmark_organize_direct_invocation_relative_short_help(tmp_path):
+    """``python scripts/benchmark_organize.py -h`` resolves ``src/`` (#382)."""
+    result = _run_in_subprocess(
+        ["scripts/benchmark_organize.py", "-h"], cwd=_REPO_ROOT, home=tmp_path
     )
     _assert_help_output(result)
 
@@ -149,6 +163,23 @@ def test_benchmark_organize_direct_invocation_symlink_help(tmp_path):
 def test_benchmark_organize_copied_out_of_tree_fails_with_clear_message(tmp_path):
     """A copy outside the repo tree fails with the bootstrap guard message (#382)."""
     copied = tmp_path / "benchmark_organize_copy.py"
+    shutil.copy(_SCRIPT, copied)
+
+    result = _run_in_subprocess([str(copied), "--help"], cwd=tmp_path, home=tmp_path)
+
+    assert result.returncode == 1
+    assert "expected renai source" in result.stderr
+    assert "does not exist" in result.stderr
+    assert "ModuleNotFoundError" not in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_benchmark_organize_copied_with_empty_sibling_src_fails_with_clear_message(tmp_path):
+    """A copy beside an empty ``src/`` fails with the bootstrap guard message (#382)."""
+    scripts_dir = tmp_path / "scripts"
+    scripts_dir.mkdir()
+    (tmp_path / "src").mkdir()
+    copied = scripts_dir / "benchmark_organize.py"
     shutil.copy(_SCRIPT, copied)
 
     result = _run_in_subprocess([str(copied), "--help"], cwd=tmp_path, home=tmp_path)

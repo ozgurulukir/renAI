@@ -9,9 +9,9 @@ from pathlib import Path
 # A copy moved outside the repo tree fails here with a clear message
 # instead of a bare ModuleNotFoundError (#382).
 _SRC_DIR = Path(__file__).resolve().parent.parent / "src"
-if not _SRC_DIR.is_dir():
+if not (_SRC_DIR / "renai").is_dir():
     sys.exit(
-        f"Cannot run {Path(__file__).name}: expected renai source at {_SRC_DIR}, "
+        f"Cannot run {Path(__file__).name}: expected renai source at {_SRC_DIR / 'renai'}, "
         "but it does not exist. Run this script from inside the renAI repo tree."
     )
 sys.path.insert(0, str(_SRC_DIR))
