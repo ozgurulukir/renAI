@@ -142,6 +142,64 @@ def test_format_config_load_error_survives_broken_errors(caplog) -> None:
     assert "details unavailable" in caplog.text
 
 
+def test_format_config_load_error_survives_malformed_errors_payloads(caplog) -> None:
+    """Malformed errors() payloads must not crash the recovery path (#389)."""
+    with pytest.raises(ValidationError) as exc_info:
+        ProviderSettings(openai_api_key=987654321)
+    exc = exc_info.value
+
+    # loc=None / loc=int fall back to <model>; msg/type are still rendered.
+    with patch.object(
+        ValidationError, "errors", return_value=[{"loc": None, "msg": "x", "type": "t"}]
+    ):
+        assert format_config_load_error(exc) == "<model>: x [type=t]"
+    with patch.object(
+        ValidationError, "errors", return_value=[{"loc": 123, "msg": "x", "type": "t"}]
+    ):
+        assert format_config_load_error(exc) == "<model>: x [type=t]"
+
+    # A plain-string loc renders as-is, not garbled character by character.
+    with patch.object(
+        ValidationError,
+        "errors",
+        return_value=[{"loc": "api_key", "msg": "bad", "type": "string_type"}],
+    ):
+        assert format_config_load_error(exc) == "api_key: bad [type=string_type]"
+
+    # Non-dict entries are skipped; well-formed dict entries still render.
+    with patch.object(
+        ValidationError,
+        "errors",
+        return_value=[
+            "string-not-dict",
+            {"loc": ("api_key",), "msg": "bad", "type": "string_type"},
+        ],
+    ):
+        assert format_config_load_error(exc) == "api_key: bad [type=string_type]"
+
+    # Nothing renderable remains -> details unavailable, never str(exc).
+    with patch.object(ValidationError, "errors", return_value=["string-not-dict"]):
+        assert format_config_load_error(exc) == "validation failed (details unavailable)"
+
+    # errors() returning a dict instead of a list must not raise.
+    with patch.object(
+        ValidationError,
+        "errors",
+        return_value={"loc": ("api_key",), "msg": "bad", "type": "string_type"},
+    ):
+        assert format_config_load_error(exc) == "validation failed (details unavailable)"
+
+    # The import-time logging path survives a loc=None payload too.
+    with (
+        patch.object(
+            ValidationError, "errors", return_value=[{"loc": None, "msg": "x", "type": "t"}]
+        ),
+        caplog.at_level(logging.ERROR, logger="renai.config.settings"),
+    ):
+        _log_config_load_failure(exc)  # must not raise
+    assert "<model>: x [type=t]" in caplog.text
+
+
 async def test_setup_engines_honors_api_key_precedence() -> None:
     """setup_engines uses env > secrets.toml > settings.toml for both text and vision."""
     _KEY_PRECEDENCE_WARNED.discard("openai")

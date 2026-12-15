@@ -415,14 +415,30 @@ def format_config_load_error(exc: Exception) -> str:
         # Never fall back to str(exc): it would reintroduce the input leak,
         # and raising here would crash the import-time recovery path.
         return "validation failed (details unavailable)"
+    if not isinstance(errors, (list, tuple)):
+        return "validation failed (details unavailable)"
     if not errors:
         return "validation failed (no details)"
     parts: list[str] = []
-    for err in errors:
-        loc = ".".join(str(part) for part in err.get("loc", ())) or "<model>"
-        msg = str(err.get("msg") or "validation error")
-        err_type = err.get("type")
-        parts.append(f"{loc}: {msg} [type={err_type}]" if err_type else f"{loc}: {msg}")
+    try:
+        for err in errors:
+            if not isinstance(err, dict):
+                continue
+            raw_loc = err.get("loc", ())
+            if isinstance(raw_loc, str):
+                loc = raw_loc or "<model>"
+            elif isinstance(raw_loc, (tuple, list)):
+                loc = ".".join(str(part) for part in raw_loc) or "<model>"
+            else:
+                loc = "<model>"
+            msg = str(err.get("msg") or "validation error")
+            err_type = err.get("type")
+            parts.append(f"{loc}: {msg} [type={err_type}]" if err_type else f"{loc}: {msg}")
+    except Exception:
+        # Backstop: malformed payloads must never crash the recovery path.
+        parts = []
+    if not parts:
+        return "validation failed (details unavailable)"
     return "; ".join(parts)
 
 
