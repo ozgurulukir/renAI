@@ -16,7 +16,7 @@ API Keys (provider-specific):
 """
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -432,7 +432,7 @@ def _collect_string_values(value: Any, _depth: int = 0) -> list[str]:
     return collected
 
 
-def _scrub_error_message(msg: str, err: dict[str, Any]) -> str:
+def _scrub_error_message(msg: str, err: Mapping[str, Any]) -> str:
     """Remove input/ctx string values echoed into a validator message.
 
     Only values of at least 3 characters are scrubbed, so coincidental
