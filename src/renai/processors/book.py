@@ -46,7 +46,7 @@ class BookProcessor:
         self.ocr_engine = ocr_engine
         self.config = self._normalize_evaluate_config(config)
         self.llm_engine = llm_engine
-        self.vision_llm_engine = vision_llm_engine or llm_engine
+        self.vision_llm_engine = vision_llm_engine if vision_llm_engine is not None else llm_engine
         self.target_length = config.text_length
         self.extractor_name = config.extractor
         # Resolved once at construction so the extractor never reads the

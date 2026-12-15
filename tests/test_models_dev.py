@@ -1,5 +1,6 @@
 import json
 import os
+import threading
 import time
 from unittest.mock import MagicMock, patch
 
@@ -382,6 +383,101 @@ def test_queued_caller_reuses_fresh_cache_written_by_lock_winner(tmp_path):
 
     fetch_catalog.assert_not_called()
     fetch_models.assert_not_called()
+
+
+def test_concurrent_catalog_callers_share_single_fetch_round(tmp_path):
+    """Real threads racing the fetch lock pay for one fetch round (#373).
+
+    The lock winner blocks inside the fetch while the other callers queue;
+    on release every caller must serve the winner's payload (fresh-cache
+    recheck inside the lock) with exactly one catalog fetch and no
+    models.json fallback.
+    """
+    cache_file = tmp_path / "models_dev_cache.json"
+    payload = {
+        "models": {"openai/gpt-4o": {"modalities": {"input": ["text", "image"]}}},
+        "providers": {"openai": {"id": "openai", "npm": "@ai-sdk/openai"}},
+    }
+    fetch_started = threading.Event()
+    release_fetch = threading.Event()
+
+    def _blocking_fetch():
+        fetch_started.set()
+        assert release_fetch.wait(timeout=10)
+        return payload
+
+    results: list[dict] = []
+    errors: list[Exception] = []
+
+    def _call():
+        try:
+            results.append(get_full_catalog(openai_only=False))
+        except Exception as exc:  # surfaced by the assertion below
+            errors.append(exc)
+
+    with (
+        patch("renai.utils.models_dev.CACHE_FILE", cache_file),
+        patch(
+            "renai.utils.models_dev._fetch_catalog_json", side_effect=_blocking_fetch
+        ) as fetch_catalog,
+        patch("renai.utils.models_dev._fetch_models_json", return_value=None) as fetch_models,
+    ):
+        threads = [threading.Thread(target=_call) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        assert fetch_started.wait(timeout=10)
+        time.sleep(0.2)  # let the other callers queue on the fetch lock
+        release_fetch.set()
+        for thread in threads:
+            thread.join(timeout=10)
+            assert not thread.is_alive()
+
+    assert errors == []
+    assert results == [payload] * 4
+    fetch_catalog.assert_called_once()
+    fetch_models.assert_not_called()
+
+
+def test_concurrent_catalog_callers_share_single_failure_round(tmp_path):
+    """Queued callers reuse the winner's memoized failure instead of refetching (#373)."""
+    cache_file = tmp_path / "models_dev_cache.json"
+    fetch_started = threading.Event()
+    release_fetch = threading.Event()
+
+    def _blocking_fail():
+        fetch_started.set()
+        assert release_fetch.wait(timeout=10)
+
+    results: list[dict] = []
+    errors: list[Exception] = []
+
+    def _call():
+        try:
+            results.append(get_full_catalog(openai_only=False))
+        except Exception as exc:  # surfaced by the assertion below
+            errors.append(exc)
+
+    with (
+        patch("renai.utils.models_dev.CACHE_FILE", cache_file),
+        patch(
+            "renai.utils.models_dev._fetch_catalog_json", side_effect=_blocking_fail
+        ) as fetch_catalog,
+        patch("renai.utils.models_dev._fetch_models_json", return_value=None) as fetch_models,
+    ):
+        threads = [threading.Thread(target=_call) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        assert fetch_started.wait(timeout=10)
+        time.sleep(0.2)  # let the other callers queue on the fetch lock
+        release_fetch.set()
+        for thread in threads:
+            thread.join(timeout=10)
+            assert not thread.is_alive()
+
+    assert errors == []
+    assert results == [{"models": {}, "providers": {}}] * 4
+    fetch_catalog.assert_called_once()
+    fetch_models.assert_called_once()
 
 
 def test_force_refresh_bypasses_fetch_failure_ttl(tmp_path):

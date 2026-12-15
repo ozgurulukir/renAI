@@ -7,15 +7,18 @@ test noticed because nothing exercised it. This test builds ``MockProcessor``
 exactly as the script does and runs ``collect_files`` over a small tree, so
 the next interface drift fails here instead of in a manual benchmark run.
 
-Scope: the in-process contract only. The script's standalone ``sys.path``
-bootstrap (run as ``python scripts/benchmark_script.py`` from a shell) is
-masked under pytest's ``pythonpath``, so standalone runnability is not
-pinned here — only that ``MockProcessor`` satisfies every attribute
-``collect_files`` queries, on both the default and ``rename_images`` paths.
+Scope: the in-process contract only, plus a subprocess import check
+(#374) that defeats both pytest's ``pythonpath`` and the editable
+install's ``.pth`` — either mask alone would hide a broken ``sys.path``
+bootstrap. The subprocess test only pins that the script *imports*
+standalone (bootstrap + imports); it does not run the benchmark.
 """
 
 import importlib.util
+import os
+import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 
 from renai.processors.orchestrator import collect_files
@@ -64,3 +67,41 @@ def test_mock_processor_satisfies_collect_files_contract(tmp_path):
         tmp_path / "photo.jpg",
         sub_dir / "nested.pdf",
     }
+
+
+def test_benchmark_script_imports_standalone_in_subprocess(tmp_path):
+    """The script's bootstrap must make ``renai`` importable on its own (#374).
+
+    Runs the script's import path in a fresh interpreter from an unrelated
+    cwd. ``-S`` skips site processing, so the editable install's ``.pth``
+    (which normally puts ``src/`` on ``sys.path``) is never read;
+    ``PYTHONPATH`` supplies only site-packages (third-party deps). The
+    ``sys.path`` bootstrap in ``scripts/benchmark_script.py`` is then the
+    only way ``renai`` resolves — breaking it fails here while the
+    in-process test above keeps passing under pytest's masks. Import-only
+    (no ``__main__`` run): fast, hermetic, no benchmark tree created.
+    """
+    env = {k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "PYTHONHOME"}}
+    env["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
+    env["HOME"] = str(tmp_path)
+
+    code = (
+        "import importlib.util, sys\n"
+        f"spec = importlib.util.spec_from_file_location('bench', {str(_SCRIPT)!r})\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "sys.modules['bench'] = module\n"
+        "spec.loader.exec_module(module)\n"
+        "print('import-ok')\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-S", "-c", code],
+        check=False,
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "import-ok" in result.stdout

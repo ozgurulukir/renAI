@@ -421,6 +421,58 @@ async def test_cached_ocr_text_not_served_when_skip_scan_files_enabled():
 
 
 @pytest.mark.asyncio
+async def test_cached_text_not_served_when_move_scan_failures_enabled():
+    """End-to-end #375: text cached with move_scan_failures off must miss when on.
+
+    Mirrors the skip_scan_files analogue above on the one path where cached
+    text would bypass quarantining: ``FallbackMode.NONE`` with a non-PDF
+    file, whose fallback quarantines to ``Scan_Failures`` when the flag is
+    on. Uses the real text cache; dropping ``move_scan_failures`` from the
+    fingerprint payload or the key kwargs makes run 2 serve the cached
+    ``"short"`` text instead of quarantining.
+    """
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_path = Path(tmpdir)
+        test_file = tmp_path / "notes.txt"
+        test_file.write_text("short", encoding="utf-8")  # <= min_sufficient_text=100
+
+        # Same mock instance both runs: its fingerprint inputs must be stable,
+        # or the runs would miss the cache regardless of the flag.
+        mock_ocr_engine = MagicMock()
+        mock_ocr_engine.extract_text = AsyncMock(return_value="OCR recovered text")
+
+        with patch("renai.processors.text_extractor.get_extractor") as mock_get_extractor:
+            mock_extractor = MagicMock()
+            mock_extractor.name = "pymupdf"
+            mock_get_extractor.return_value = mock_extractor
+
+            first = TextExtractor(
+                ocr_engine=mock_ocr_engine,
+                extractor_name="pymupdf",
+                text_extraction="regular",
+                min_sufficient_text=100,
+            )
+            first.setup_move_folders(tmp_path, move_scan_failures=False)
+            first_result = await first.extract(test_file, fallback=FallbackMode.NONE)
+            assert first_result == "short"
+            assert test_file.exists()
+
+            second = TextExtractor(
+                ocr_engine=mock_ocr_engine,
+                extractor_name="pymupdf",
+                text_extraction="regular",
+                min_sufficient_text=100,
+            )
+            second.setup_move_folders(tmp_path, move_scan_failures=True)
+            second_result = await second.extract(test_file, fallback=FallbackMode.NONE)
+
+        assert second_result == ""
+        assert not test_file.exists()
+        assert (tmp_path / "Scan_Failures" / "notes.txt").exists()
+        mock_ocr_engine.extract_text.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_dry_run_move_fallback_does_not_touch_filesystem():
     """Test that dry-run only logs the move-fallback and never moves files."""
     with tempfile.TemporaryDirectory() as tmpdir:
