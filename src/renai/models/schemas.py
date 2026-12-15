@@ -1,8 +1,9 @@
 import re
+from collections.abc import Mapping
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class FallbackMode(StrEnum):
@@ -74,6 +75,115 @@ class ProcessingConfig(BaseModel):
     llm_backoff_initial: float = Field(default=2.0, gt=0)
     llm_backoff_max: float = Field(default=60.0, gt=0)
 
+    # Effective vision target, resolved once at population time (#362) and
+    # frozen for the instance's lifetime: excluded from serialization so the
+    # derived pair never leaks into model_dump, but carried by model_copy.
+    # A model_dump/model_validate round-trip therefore re-resolves the pair
+    # from settings at validate time — the dump carries only the explicit
+    # vision_provider/vision_model inputs, never the derived pair.
+    effective_vision_provider: str = Field(default="", exclude=True)
+    effective_vision_model: str | None = Field(default=None, exclude=True)
+
+    def _freeze_effective_vision_target(self) -> None:
+        """(Re)resolve the effective pair from the current explicit values.
+
+        Precedence mirrors the former properties: an explicit config value
+        wins; otherwise settings resolve it, with the model chained through
+        the resolved provider (the stored settings model only applies when
+        it belongs to that provider). A fully explicit pair never consults
+        settings at all. Writes go through ``object.__setattr__`` to bypass
+        the read-only guard in ``__setattr__`` below.
+        """
+        vision_provider = getattr(self, "vision_provider", None)
+        vision_model = getattr(self, "vision_model", None)
+
+        if vision_provider and vision_model:
+            object.__setattr__(self, "effective_vision_provider", vision_provider)
+            object.__setattr__(self, "effective_vision_model", vision_model)
+            return
+
+        from renai.config import (  # lazy: config <-> models cycle
+            get_effective_vision_model,
+            get_effective_vision_provider,
+        )
+
+        provider = vision_provider or get_effective_vision_provider()
+        object.__setattr__(self, "effective_vision_provider", provider)
+        object.__setattr__(
+            self,
+            "effective_vision_model",
+            vision_model or get_effective_vision_model(provider),
+        )
+
+    @model_validator(mode="after")
+    def _resolve_effective_vision_target(self) -> "ProcessingConfig":
+        """Freeze the effective vision provider/model pair at construction (#362).
+
+        Single population path: the CLI guard, the warning panel and
+        ``setup_engines`` all read these frozen fields instead of
+        re-resolving the mutable settings singleton at call time, so two
+        reads of one instance can never disagree and the provider is
+        resolved exactly once.
+        """
+        self._freeze_effective_vision_target()
+        return self
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        """Keep the frozen pair in sync, and keep it read-only from outside.
+
+        Assigning ``vision_provider``/``vision_model`` re-freezes the pair;
+        assigning ``effective_*`` directly is rejected (it was a read-only
+        property before #362).
+        """
+        if name in ("effective_vision_provider", "effective_vision_model"):
+            raise AttributeError(
+                f"{name} is derived at construction and read-only; "
+                "set vision_provider/vision_model instead."
+            )
+        super().__setattr__(name, value)
+        if name in ("vision_provider", "vision_model"):
+            self._freeze_effective_vision_target()
+
+    def model_copy(
+        self, *, update: Mapping[str, Any] | None = None, deep: bool = False
+    ) -> "ProcessingConfig":
+        """Copy, re-freezing the pair when the copy overrides a vision input.
+
+        Plain ``model_copy`` bypasses validators, so without this a copy
+        with a new ``vision_provider``/``vision_model`` would silently keep
+        the stale frozen pair. Overriding ``effective_*`` directly is
+        rejected for parity with ``__setattr__``: pydantic writes the
+        update straight into ``__dict__``, bypassing the read-only guard.
+        """
+        if update:
+            for name in ("effective_vision_provider", "effective_vision_model"):
+                if name in update:
+                    raise AttributeError(
+                        f"{name} is derived at construction and read-only; "
+                        "set vision_provider/vision_model instead."
+                    )
+        copied = super().model_copy(update=dict(update) if update is not None else None, deep=deep)
+        if update and ("vision_provider" in update or "vision_model" in update):
+            copied._freeze_effective_vision_target()
+        return copied
+
+    @classmethod
+    def model_construct(
+        cls, _fields_set: set[str] | None = None, **values: Any
+    ) -> "ProcessingConfig":
+        """Construct without validation, still freezing the effective pair.
+
+        ``model_construct`` bypasses validators entirely, so freeze here
+        unconditionally — matching normal construction, which overwrites
+        any supplied ``effective_*`` values with the pair resolved from
+        ``vision_provider``/``vision_model`` and settings. Skipping the
+        freeze when one derived field was supplied would leave the other
+        at its default instead of resolving it.
+        """
+        obj = super().model_construct(_fields_set, **values)
+        obj._freeze_effective_vision_target()
+        return obj
+
     @classmethod
     def from_app_settings(cls, **overrides: Any) -> "ProcessingConfig":
         """Build a config from app_settings defaults, with explicit overrides on top.
@@ -91,6 +201,13 @@ class ProcessingConfig(BaseModel):
         - ``skip_ocr_checks`` is derived from ``skip_needs_ocr``. Callers that
           must keep it off regardless of settings (evaluate mode) pass
           ``skip_ocr_checks=False`` explicitly.
+        - The effective vision pair is frozen by
+          ``_resolve_effective_vision_target`` when this constructor runs,
+          so the returned instance never re-reads settings at call time.
+        - A ``vision_provider`` override without a ``vision_model`` override
+          drops the stored settings model: it belongs to the settings
+          provider, so the freeze resolves the override provider's own
+          model instead (belonging rule in ``get_effective_vision_model``).
         """
         from renai.config import app_settings  # lazy: avoid config <-> models import cycle
 
@@ -146,6 +263,10 @@ class ProcessingConfig(BaseModel):
             "llm_backoff_initial": s.llm_backoff_initial,
             "llm_backoff_max": s.llm_backoff_max,
         }
+        # Belonging rule: a provider-only override must not inherit the
+        # stored settings model (it belongs to the settings provider).
+        if "vision_provider" in overrides and "vision_model" not in overrides:
+            fields["vision_model"] = None
         fields.update(overrides)
         return cls(**fields)
 
@@ -157,29 +278,6 @@ class ProcessingConfig(BaseModel):
         duplicated across the CLI guards and the orchestrator.
         """
         return self.fallback_mode == FallbackMode.VISION or self.rename_images
-
-    @property
-    def effective_vision_provider(self) -> str:
-        """Resolved vision provider: explicit override, else the main provider (SSoT).
-
-        Single source of truth for the precedence previously duplicated across
-        the CLI warning panel, the CLI vision guard, and ``setup_engines``.
-        """
-        from renai.config import get_effective_vision_provider  # lazy: config <-> models cycle
-
-        return self.vision_provider or get_effective_vision_provider()
-
-    @property
-    def effective_vision_model(self) -> str | None:
-        """Resolved vision model: explicit override, else the effective provider's model (SSoT).
-
-        ``get_effective_vision_model`` only honors a stored ``vision_model``
-        that belongs to the effective provider, so the resolution must chain
-        through :attr:`effective_vision_provider`.
-        """
-        from renai.config import get_effective_vision_model  # lazy: config <-> models cycle
-
-        return self.vision_model or get_effective_vision_model(self.effective_vision_provider)
 
 
 _LANGUAGE_ALIASES: dict[str, str] = {

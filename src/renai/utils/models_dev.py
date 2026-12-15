@@ -25,10 +25,42 @@ CACHE_EXPIRY = 86400  # 24 hours in seconds
 # caller degrades gracefully (stale cache) when it fails.
 HTTP_TIMEOUT_SEC = 6.0
 HTTP_STATUS_OK = 200
+# Failure memo TTL (#369): when both endpoints fail, remember the failure
+# briefly so repeated lookups in the same run (vision guard + warning
+# panel, wizard loops) do not each pay two 6s HTTP attempts. Distinct from
+# the 24h success cache; ``force_refresh`` always bypasses it.
+FETCH_FAILURE_TTL_SEC = 60.0
 # One-time WARNING flag: when every catalog source (fetch + cache) is
 # exhausted, capability lookups silently degrade to "unknown"; log why once.
 _catalog_unavailable_state = {"warned": False}
 _catalog_unavailable_lock = threading.Lock()
+# Monotonic timestamp of the last double-fetch failure, keyed by cache-file
+# path so tests patching CACHE_FILE stay isolated from each other.
+_catalog_fetch_failure_state: dict = {"failed_at": None, "cache_file": None}
+# Serializes the fetch round so concurrent lookups cannot duplicate it
+# (single-flight); the failure memo is rechecked after acquiring it.
+_catalog_fetch_lock = threading.Lock()
+
+
+def _fetch_failure_is_recent() -> bool:
+    """Whether a double-fetch failure for this cache file is still within its TTL."""
+    with _catalog_unavailable_lock:
+        failed_at = _catalog_fetch_failure_state["failed_at"]
+        if failed_at is None or _catalog_fetch_failure_state["cache_file"] != str(CACHE_FILE):
+            return False
+        return (time.monotonic() - failed_at) < FETCH_FAILURE_TTL_SEC
+
+
+def _record_fetch_failure() -> None:
+    with _catalog_unavailable_lock:
+        _catalog_fetch_failure_state["failed_at"] = time.monotonic()
+        _catalog_fetch_failure_state["cache_file"] = str(CACHE_FILE)
+
+
+def _clear_fetch_failure() -> None:
+    with _catalog_unavailable_lock:
+        _catalog_fetch_failure_state["failed_at"] = None
+        _catalog_fetch_failure_state["cache_file"] = None
 
 
 def _remote_headers() -> dict[str, str]:
@@ -161,6 +193,13 @@ def _cache_is_fresh() -> bool:
         return False
 
 
+def _fresh_cached_catalog(force_refresh: bool = False) -> dict:
+    """Parsed cache when fresh and not forced, else {} (single-flight recheck)."""
+    if force_refresh or not _cache_is_fresh():
+        return {}
+    return _load_cached_catalog_parsed(str(CACHE_FILE))[0]
+
+
 def _get_raw_catalog(force_refresh: bool = False) -> dict:
     """Fetch raw catalog from cache or remote endpoint."""
     try:
@@ -170,41 +209,55 @@ def _get_raw_catalog(force_refresh: bool = False) -> dict:
         # persistently failing write diagnosable without noisy stderr output.
         logger.debug("Could not create models.dev cache directory: %s", e)
 
-    if force_refresh or not _cache_is_fresh():
-        # ``force_refresh`` bypasses the memoized read entirely (used only for an
-        # explicit refresh, never in the wizard path) and falls through to the
-        # fresh-load/remote-fetch logic below. An expired cache is treated the
-        # same way so a refresh is attempted; the final fallback below still
-        # serves the stale file when the network is unavailable.
-        cached: dict = {}
-    else:
-        cached = _load_cached_catalog_parsed(str(CACHE_FILE))[0]
+    # ``force_refresh`` bypasses the memoized read entirely (used only for an
+    # explicit refresh, never in the wizard path) and falls through to the
+    # fresh-load/remote-fetch logic below. An expired cache is treated the
+    # same way so a refresh is attempted; the final fallback below still
+    # serves the stale file when the network is unavailable.
+    cached = _fresh_cached_catalog(force_refresh)
 
     if cached:
         return cached
 
-    # Try fetching catalog.json first
-    data = _fetch_catalog_json()
-    if data and (data.get("models") or data.get("providers")):
-        try:
-            with CACHE_FILE.open("w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False)
-        except Exception as e:
-            logger.debug("Could not write models.dev catalog cache: %s", e)
-        _load_cached_catalog_parsed.cache_clear()
-        return data
+    # Fetch unless a recent double failure is memoized (#369): an offline
+    # run queries the catalog from both the vision guard and the warning
+    # panel, and each lookup would otherwise pay two 6s HTTP attempts.
+    # ``force_refresh`` bypasses the memo; a success clears it. The fetch
+    # round is single-flight: concurrent callers queue on the lock and
+    # recheck the fresh cache and the memo, so a queued caller reuses the
+    # lock winner's freshly written cache (or its memoized failure)
+    # instead of paying for a second round.
+    with _catalog_fetch_lock:
+        cached = _fresh_cached_catalog(force_refresh)
+        if cached:
+            return cached
+        if force_refresh or not _fetch_failure_is_recent():
+            # Try fetching catalog.json first
+            data = _fetch_catalog_json()
+            if data and (data.get("models") or data.get("providers")):
+                try:
+                    with CACHE_FILE.open("w", encoding="utf-8") as f:
+                        json.dump(data, f, ensure_ascii=False)
+                except Exception as e:
+                    logger.debug("Could not write models.dev catalog cache: %s", e)
+                _load_cached_catalog_parsed.cache_clear()
+                _clear_fetch_failure()
+                return data
 
-    # Fallback: try fetching models.json
-    models_data = _fetch_models_json()
-    if models_data:
-        data = {"models": models_data, "providers": {}}
-        try:
-            with CACHE_FILE.open("w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False)
-        except Exception as e:
-            logger.debug("Could not write models.dev catalog cache: %s", e)
-        _load_cached_catalog_parsed.cache_clear()
-        return data
+            # Fallback: try fetching models.json
+            models_data = _fetch_models_json()
+            if models_data:
+                data = {"models": models_data, "providers": {}}
+                try:
+                    with CACHE_FILE.open("w", encoding="utf-8") as f:
+                        json.dump(data, f, ensure_ascii=False)
+                except Exception as e:
+                    logger.debug("Could not write models.dev catalog cache: %s", e)
+                _load_cached_catalog_parsed.cache_clear()
+                _clear_fetch_failure()
+                return data
+
+            _record_fetch_failure()
 
     # Fallback to expired cache if fetch failed
     if CACHE_FILE.exists():
@@ -267,6 +320,13 @@ def is_catalog_available(force_refresh: bool = False) -> bool:
     models. Callers use this to tell "catalog unavailable" (worth surfacing to
     the user) apart from "model unlisted in a loaded catalog" (a normal outcome
     for custom/self-hosted models, which stays silent by design).
+
+    Providers-only edge case (#369): a payload with ``providers`` but no
+    ``models`` counts as a *loaded* catalog for the loader — provider
+    consumers use it legitimately and no unavailable warning fires — yet
+    availability is still ``False`` here because the OpenAI-compatible
+    models view is empty. The warning panel's "unverified" row is the
+    intended signal for that shape, not a loader failure.
     """
     return bool(get_models_catalog(force_refresh=force_refresh))
 

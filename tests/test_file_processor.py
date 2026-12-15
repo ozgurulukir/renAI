@@ -504,5 +504,49 @@ class TestBookProcessor:
         processor = BookProcessor(mock_ocr, ProcessingConfig(), mock_llm)
         assert processor.vision_available is True
 
+    def test_vision_identity_and_availability_follow_visual_processor_engine(
+        self, mock_ocr, mock_llm
+    ):
+        """Reassigning the visual processor's engine moves identity and gate together (#361).
+
+        Identity previously read the construction-time ``vision_llm_engine``
+        snapshot while availability read ``visual_processor.llm_engine``, so
+        a reassignment made the gate and the logged identity disagree.
+        """
+        from types import SimpleNamespace
+
+        mock_llm.provider = "deepinfra"
+        mock_llm.model_name = "text-model"
+        vision_engine = SimpleNamespace(provider="anthropic", model_name="claude-vision")
+        processor = BookProcessor(
+            mock_ocr, ProcessingConfig(), mock_llm, vision_llm_engine=vision_engine
+        )
+
+        assert processor.vision_available is True
+        assert processor.vision_provider == "anthropic"
+        assert processor.vision_model == "claude-vision"
+
+        # Detaching the engine the visual processor actually runs: the gate
+        # closes and identity empties instead of reporting the stale engine.
+        processor.visual_processor.llm_engine = None
+        assert processor.vision_available is False
+        assert processor.vision_provider == ""
+        assert processor.vision_model == ""
+
+        # Attaching a different engine: identity follows the new engine.
+        processor.visual_processor.llm_engine = mock_llm
+        assert processor.vision_available is True
+        assert processor.vision_provider == "deepinfra"
+        assert processor.vision_model == "text-model"
+
+        # Assigning through the vision_llm_engine property writes through to
+        # the visual processor, so execution and identity move together.
+        processor.vision_llm_engine = vision_engine
+        assert processor.visual_processor.llm_engine is vision_engine
+        assert processor.vision_llm_engine is vision_engine
+        assert processor.vision_available is True
+        assert processor.vision_provider == "anthropic"
+        assert processor.vision_model == "claude-vision"
+
 
 # Simplified version for the plan
