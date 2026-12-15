@@ -124,7 +124,12 @@ def get_base_url(provider: str) -> str:
     if provider in app.providers:
         return app.providers[provider].base_url
 
-    return prov.custom_api_base_url or os.getenv("CUSTOM_API_BASE_URL", "http://localhost:8000/v1")
+    # Blank values count as unset (#381): a whitespace-only env value must
+    # not shadow the localhost default.
+    env_base_url = (os.getenv("CUSTOM_API_BASE_URL") or "").strip()
+    custom_base_url = prov.custom_api_base_url
+    custom_base_url = custom_base_url.strip() if isinstance(custom_base_url, str) else ""
+    return custom_base_url or env_base_url or "http://localhost:8000/v1"
 
 
 def get_default_model(provider: str) -> str:
@@ -135,7 +140,8 @@ def get_default_model(provider: str) -> str:
         if model:
             return model
 
-    custom_model = os.getenv("CUSTOM_MODEL")
+    # Blank env values count as unset (#381), not as a model named " ".
+    custom_model = (os.getenv("CUSTOM_MODEL") or "").strip()
     if custom_model:
         return custom_model
 

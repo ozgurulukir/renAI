@@ -42,6 +42,16 @@ class ProviderConfig(BaseModel):
     api_key: str | None = Field(default=None, repr=False, description="Provider API key")
     default_model: str = Field(min_length=1, description="Default model name for the provider")
 
+    # Whitespace-only values count as blank (#381): stripping here makes
+    # " " fail min_length=1 below as a clear config-load error instead of
+    # propagating a nonsense model/URL into the text path.
+    @field_validator("base_url", "default_model", mode="before")
+    @classmethod
+    def _strip_required_fields(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            return v.strip()
+        return v
+
 
 class AppSettings(BaseSettings):
     """Application settings using Zero-Code Defaults metadata."""
@@ -302,6 +312,27 @@ class ProviderSettings(BaseSettings):
     custom_model: str = Field(default="llama3", description="Custom provider model name")
 
     model_config = SettingsConfigDict(env_prefix="", extra="allow")
+
+    # Whitespace-only model values count as unset (#381), matching the
+    # AppSettings convention (#378): nullable *_model fields fall back to
+    # the provider default instead of sending " " to the API.
+    @field_validator("deepinfra_model", "openrouter_model", "openai_model", mode="before")
+    @classmethod
+    def _strip_nullable_models(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            return v.strip() or None
+        return v
+
+    @field_validator("custom_api_base_url", "custom_model", mode="before")
+    @classmethod
+    def _strip_custom_fields(cls, v: Any) -> Any:
+        # Non-nullable: strip only. "" is already the accepted "unset"
+        # value for custom_api_base_url (get_base_url falls back on falsy),
+        # and custom_model stays ""-tolerant rather than aborting config
+        # load over a blank entry (#381).
+        if isinstance(v, str):
+            return v.strip()
+        return v
 
     def __repr_args__(self) -> Iterable[tuple[str | None, Any]]:
         """Exclude any ``*_api_key`` fields (including dynamic extra fields) from repr."""

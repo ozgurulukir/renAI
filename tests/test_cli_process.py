@@ -108,6 +108,59 @@ def test_process_cmd_success(tmp_path):
         assert config.vision_max_pages == 4
 
 
+def _run_process_cmd_with_provider_model(tmp_path, provider, model):
+    """Invoke process_cmd with mocked pipeline/header/warnings; return pipeline kwargs."""
+    with (
+        patch("renai.cli.run_pipeline", new_callable=AsyncMock) as mock_run_pipeline,
+        patch("renai.cli.display_warnings"),
+        patch("renai.cli._print_process_header"),
+        patch("renai.utils.models_dev.is_vision_supported", return_value=True),
+        patch("renai.config.get_effective_vision_model", return_value="gpt-4"),
+        patch("renai.cli.app_settings.vision_provider", None),
+        patch("renai.cli.app_settings.vision_model", None),
+    ):
+        process_cmd(
+            directory=str(tmp_path),
+            mode="rename",
+            provider=provider,
+            model=model,
+            workers=2,
+            ocr_enhanced=False,
+            debug_ocr=False,
+            use_mutool=False,
+            mutool_path="",
+            extractor="pymupdf",
+            text_length=1000,
+            text_extraction="regular",
+            extraction_pages=5,
+            recursive=False,
+            update_metadata=False,
+            fallback_mode=FallbackMode.OCR,
+            move_scan_failures=False,
+            rename_images=False,
+            exif=False,
+            benchmark=False,
+            vision_max_pages=3,
+        )
+        assert mock_run_pipeline.call_count == 1
+        return mock_run_pipeline.call_args[1]
+
+
+def test_process_cmd_strips_text_provider_and_model_whitespace(tmp_path):
+    """CLI --provider/--model are stripped before reaching the pipeline (#381)."""
+    kwargs = _run_process_cmd_with_provider_model(tmp_path, " openai ", " gpt-4o ")
+    assert kwargs["provider"] == "openai"
+    assert kwargs["model"] == "gpt-4o"
+
+
+def test_process_cmd_blank_text_provider_and_model_fail_closed(tmp_path):
+    """Blank --provider stays "" (unknown-provider error downstream); blank
+    --model becomes None so the provider default applies (#381)."""
+    kwargs = _run_process_cmd_with_provider_model(tmp_path, " ", " ")
+    assert kwargs["provider"] == ""
+    assert kwargs["model"] is None
+
+
 def test_display_warnings_unverified_vision_names_effective_model():
     """The unverified-vision row must name the model that will actually run,
     including --vision-model / --vision-provider overrides (carried on the config),

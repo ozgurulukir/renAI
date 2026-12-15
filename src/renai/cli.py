@@ -549,8 +549,11 @@ def process_cmd(
     # at import time so malformed config or post-import overrides work cleanly.
     # provider/model have no ProcessingConfig field (per-run pipeline params),
     # so they are resolved here; recursive comes from the built config below.
-    resolved_provider = provider if provider is not None else app_settings.provider
-    resolved_model = model if model is not None else app_settings.model
+    # CLI flags bypass the AppSettings validators, so strip here (#381):
+    # a blank provider stays "" to fail closed as an unknown provider,
+    # while a blank model becomes None to fall back to the provider default.
+    resolved_provider = provider.strip() if provider is not None else app_settings.provider
+    resolved_model = (model.strip() or None) if model is not None else app_settings.model
 
     # An invalid settings.toml must stop the run with a clear message naming the
     # offending field instead of silently continuing on factory defaults.
@@ -672,11 +675,16 @@ def evaluate_cmd(
         console.print(msg.Info.DIR_NOT_FOUND.format(escape(str(target_dir))))
         raise typer.Exit(code=1)
 
+    # CLI flags bypass the AppSettings validators, so strip here (#381):
+    # a blank provider becomes None ("all providers"), matching the
+    # existing ""/None falsy convention in run_evaluation_pipeline.
+    provider_filter = (provider.strip() or None) if provider is not None else None
+
     try:
         asyncio.run(
             run_evaluation_pipeline(
                 root_dir=target_dir,
-                provider_filter=provider,
+                provider_filter=provider_filter,
                 workers=resolved_workers,
             )
         )
