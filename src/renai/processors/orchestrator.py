@@ -422,7 +422,8 @@ async def run_pipeline(
     pipeline reads no settings singleton at call time; every knob (engine
     construction, benchmark sampling) arrives through ``config``, whose
     settings-derived values are populated exclusively by
-    ``ProcessingConfig.from_app_settings``. Callers wanting settings defaults
+    ``ProcessingConfig.from_app_settings`` and whose effective vision pair
+    is frozen at construction (#362). Callers wanting settings defaults
     build their config through that classmethod.
     """
     if config is None:
