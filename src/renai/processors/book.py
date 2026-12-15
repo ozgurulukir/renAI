@@ -103,16 +103,36 @@ class BookProcessor:
         """The engine that actually runs vision: ``visual_processor.llm_engine``.
 
         Single reference behind vision identity and availability (#361).
-        ``vision_llm_engine`` remains as the construction-time snapshot it
-        was built from, but post-construction reassignment of the visual
-        processor's engine must move identity and the availability gate
-        together, so both read here. Tolerates minimal test doubles that
-        carry no visual processor at all.
+        Tolerates minimal test doubles that carry no visual processor at
+        all. Attached-ness is an ``is not None`` check, never truthiness,
+        so a falsy-but-attached engine still counts as attached.
         """
         visual_processor = getattr(self, "visual_processor", None)
-        if not visual_processor:
+        if visual_processor is None:
             return None
         return getattr(visual_processor, "llm_engine", None)
+
+    @property
+    def vision_llm_engine(self) -> LLMEngine | None:
+        """The vision engine: delegates to the visual processor once it exists.
+
+        Before the visual processor is built (during ``__init__``) this
+        reads the construction-time snapshot; afterwards it reads
+        ``visual_processor.llm_engine`` live, and assignment writes through
+        to the visual processor — so reassigning ``vision_llm_engine``
+        moves execution, identity, and availability together (#361).
+        """
+        visual_processor = getattr(self, "visual_processor", None)
+        if visual_processor is not None:
+            return getattr(visual_processor, "llm_engine", None)
+        return getattr(self, "_vision_llm_engine_snapshot", None)
+
+    @vision_llm_engine.setter
+    def vision_llm_engine(self, value: LLMEngine | None) -> None:
+        self._vision_llm_engine_snapshot = value
+        visual_processor = getattr(self, "visual_processor", None)
+        if visual_processor is not None:
+            visual_processor.llm_engine = value
 
     @property
     def vision_provider(self) -> str:
@@ -122,18 +142,28 @@ class BookProcessor:
         processor is built with the text engine when no dedicated vision
         engine is configured), not here: reporting the text identity while
         vision is detached would mislabel cache provenance and eval logs.
+        Non-string identity attributes (partial test doubles) fall back to
+        the text identity instead of leaking into cache keys.
         """
         engine = self._active_vision_engine
-        if engine:
-            return getattr(engine, "provider", self.provider)
+        if engine is not None:
+            value = getattr(engine, "provider", None)
+            if isinstance(value, str):
+                return value
+            text_provider = self.provider
+            return text_provider if isinstance(text_provider, str) else ""
         return ""
 
     @property
     def vision_model(self) -> str:
         """Active vision engine's model; empty when no vision engine is attached."""
         engine = self._active_vision_engine
-        if engine:
-            return getattr(engine, "model_name", self.model)
+        if engine is not None:
+            value = getattr(engine, "model_name", None)
+            if isinstance(value, str):
+                return value
+            text_model = self.model
+            return text_model if isinstance(text_model, str) else ""
         return ""
 
     @staticmethod
@@ -210,7 +240,7 @@ class BookProcessor:
         the text engine runs vision, so this reads "an LLM engine exists",
         not "a dedicated vision engine is configured".
         """
-        return bool(self._active_vision_engine)
+        return self._active_vision_engine is not None
 
     def _build_metadata_request(
         self,

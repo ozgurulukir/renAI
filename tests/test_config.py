@@ -1415,6 +1415,104 @@ class TestProcessingConfigEffectiveVisionTarget:
                 assert copied.effective_vision_provider == "openrouter"
                 assert copied.effective_vision_model == "openai/gpt-4-vision"
 
+    def test_model_copy_with_vision_update_refreezes_pair(self):
+        """model_copy(update=vision_*) must not keep the stale frozen pair."""
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        config = ProcessingConfig(vision_provider="openai", vision_model="gpt-4o")
+
+        # Act
+        copied = config.model_copy(update={"vision_model": "gpt-4o-mini"})
+
+        # Assert
+        assert copied.effective_vision_provider == "openai"
+        assert copied.effective_vision_model == "gpt-4o-mini"
+        assert config.effective_vision_model == "gpt-4o"
+
+    def test_vision_assignment_refreezes_and_effective_pair_is_readonly(self):
+        """Assigning vision_* re-freezes; assigning effective_* is rejected."""
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        config = ProcessingConfig(vision_provider="openai", vision_model="gpt-4o")
+
+        # Act / Assert: vision assignment re-freezes the pair
+        config.vision_model = "gpt-4o-mini"
+        assert config.effective_vision_model == "gpt-4o-mini"
+
+        # Act / Assert: the derived pair itself cannot be assigned
+        with pytest.raises(AttributeError, match="read-only"):
+            config.effective_vision_model = "hacked"
+
+    def test_model_construct_freezes_effective_pair(self):
+        """model_construct bypasses validators but must still freeze the pair."""
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        # Act
+        config = ProcessingConfig.model_construct(vision_provider="openai", vision_model="gpt-4o")
+
+        # Assert
+        assert config.effective_vision_provider == "openai"
+        assert config.effective_vision_model == "gpt-4o"
+
+    def test_from_app_settings_provider_override_drops_stored_model(self):
+        """Provider-only override must not inherit the stored settings model.
+
+        The stored model belongs to the settings provider; inheriting it
+        under a different provider would build that provider's engine with
+        a foreign model id. The freeze must resolve the override
+        provider's own model (belonging rule through the production path).
+        """
+        # Arrange
+        from renai.config import app_settings, provider_settings
+        from renai.models.schemas import ProcessingConfig
+
+        with (
+            patch.object(app_settings, "vision_provider", "openrouter"),
+            patch.object(app_settings, "vision_model", "openai/gpt-4-vision"),
+            patch.object(app_settings, "provider", "deepinfra"),
+            patch.object(provider_settings, "deepinfra_model", "meta-llama/Llama-3-Vision"),
+        ):
+            # Act / Assert: no override inherits the stored pair
+            inherited = ProcessingConfig.from_app_settings()
+            assert inherited.effective_vision_provider == "openrouter"
+            assert inherited.effective_vision_model == "openai/gpt-4-vision"
+
+            # Act / Assert: provider-only override drops the foreign model
+            overridden = ProcessingConfig.from_app_settings(vision_provider="deepinfra")
+            assert overridden.effective_vision_provider == "deepinfra"
+            assert overridden.effective_vision_model == "meta-llama/Llama-3-Vision"
+
+            # Act / Assert: explicit model override still wins outright
+            explicit = ProcessingConfig.from_app_settings(
+                vision_provider="deepinfra", vision_model="custom-vlm"
+            )
+            assert explicit.effective_vision_model == "custom-vlm"
+
+    def test_dump_round_trip_reresolves_from_settings(self):
+        """model_dump excludes the pair, so validate re-resolves it (pinned).
+
+        The dump carries only the explicit inputs; a settings change
+        between dump and validate therefore changes the derived pair.
+        """
+        # Arrange
+        from renai.config import app_settings
+        from renai.models.schemas import ProcessingConfig
+
+        with patch.object(app_settings, "vision_provider", "openrouter"):
+            config = ProcessingConfig()
+            dumped = config.model_dump()
+            assert config.effective_vision_provider == "openrouter"
+
+            # Act
+            with patch.object(app_settings, "vision_provider", "deepinfra"):
+                restored = ProcessingConfig.model_validate(dumped)
+
+            # Assert
+            assert restored.effective_vision_provider == "deepinfra"
+
     def test_effective_vision_properties_are_not_serialized_fields(self):
         """The resolution stays derived state: it must never leak into model_dump."""
         # Arrange

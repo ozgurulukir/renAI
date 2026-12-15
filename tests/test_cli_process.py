@@ -379,7 +379,7 @@ def test_check_vision_model_guard_non_vision_model_aborts():
     from renai.cli import check_vision_model_guard
 
     with (
-        patch("renai.config.providers.get_effective_vision_model", return_value="llama3-text"),
+        patch("renai.config.get_effective_vision_model", return_value="llama3-text"),
         patch("renai.utils.models_dev.is_vision_supported", return_value=False),
         patch("renai.cli.console.print") as mock_print,
     ):
@@ -500,7 +500,7 @@ def test_process_cmd_config_error_precedes_vision_guard(tmp_path):
         patch("renai.cli.console") as mock_console,
         patch("renai.cli.app_settings.fallback_mode", "bogus"),
         patch("renai.utils.models_dev.is_vision_supported", return_value=False),
-        patch("renai.config.providers.get_effective_vision_model", return_value="llama3-text"),
+        patch("renai.config.get_effective_vision_model", return_value="llama3-text"),
     ):
         with pytest.raises(typer.Exit) as exc_info:
             process_cmd(

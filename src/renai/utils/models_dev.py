@@ -37,6 +37,9 @@ _catalog_unavailable_lock = threading.Lock()
 # Monotonic timestamp of the last double-fetch failure, keyed by cache-file
 # path so tests patching CACHE_FILE stay isolated from each other.
 _catalog_fetch_failure_state: dict = {"failed_at": None, "cache_file": None}
+# Serializes the fetch round so concurrent lookups cannot duplicate it
+# (single-flight); the failure memo is rechecked after acquiring it.
+_catalog_fetch_lock = threading.Lock()
 
 
 def _fetch_failure_is_recent() -> bool:
@@ -215,34 +218,37 @@ def _get_raw_catalog(force_refresh: bool = False) -> dict:
     # Fetch unless a recent double failure is memoized (#369): an offline
     # run queries the catalog from both the vision guard and the warning
     # panel, and each lookup would otherwise pay two 6s HTTP attempts.
-    # ``force_refresh`` bypasses the memo; a success clears it.
-    if force_refresh or not _fetch_failure_is_recent():
-        # Try fetching catalog.json first
-        data = _fetch_catalog_json()
-        if data and (data.get("models") or data.get("providers")):
-            try:
-                with CACHE_FILE.open("w", encoding="utf-8") as f:
-                    json.dump(data, f, ensure_ascii=False)
-            except Exception as e:
-                logger.debug("Could not write models.dev catalog cache: %s", e)
-            _load_cached_catalog_parsed.cache_clear()
-            _clear_fetch_failure()
-            return data
+    # ``force_refresh`` bypasses the memo; a success clears it. The fetch
+    # round is single-flight: concurrent callers queue on the lock and
+    # recheck the memo, so only one round of HTTP happens per TTL window.
+    with _catalog_fetch_lock:
+        if force_refresh or not _fetch_failure_is_recent():
+            # Try fetching catalog.json first
+            data = _fetch_catalog_json()
+            if data and (data.get("models") or data.get("providers")):
+                try:
+                    with CACHE_FILE.open("w", encoding="utf-8") as f:
+                        json.dump(data, f, ensure_ascii=False)
+                except Exception as e:
+                    logger.debug("Could not write models.dev catalog cache: %s", e)
+                _load_cached_catalog_parsed.cache_clear()
+                _clear_fetch_failure()
+                return data
 
-        # Fallback: try fetching models.json
-        models_data = _fetch_models_json()
-        if models_data:
-            data = {"models": models_data, "providers": {}}
-            try:
-                with CACHE_FILE.open("w", encoding="utf-8") as f:
-                    json.dump(data, f, ensure_ascii=False)
-            except Exception as e:
-                logger.debug("Could not write models.dev catalog cache: %s", e)
-            _load_cached_catalog_parsed.cache_clear()
-            _clear_fetch_failure()
-            return data
+            # Fallback: try fetching models.json
+            models_data = _fetch_models_json()
+            if models_data:
+                data = {"models": models_data, "providers": {}}
+                try:
+                    with CACHE_FILE.open("w", encoding="utf-8") as f:
+                        json.dump(data, f, ensure_ascii=False)
+                except Exception as e:
+                    logger.debug("Could not write models.dev catalog cache: %s", e)
+                _load_cached_catalog_parsed.cache_clear()
+                _clear_fetch_failure()
+                return data
 
-        _record_fetch_failure()
+            _record_fetch_failure()
 
     # Fallback to expired cache if fetch failed
     if CACHE_FILE.exists():

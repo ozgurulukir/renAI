@@ -398,6 +398,96 @@ def test_providers_only_cache_is_loaded_but_unavailable(tmp_path, caplog):
     assert _unavailable_warning_records(caplog) == []
 
 
+def test_fetch_failure_ttl_expiry_allows_refetch(tmp_path):
+    """After FETCH_FAILURE_TTL_SEC the memo expires and endpoints are retried (#369)."""
+    cache_file = tmp_path / "models_dev_cache.json"
+
+    with (
+        patch("renai.utils.models_dev.CACHE_FILE", cache_file),
+        patch("renai.utils.models_dev._fetch_catalog_json", return_value=None) as fetch_catalog,
+        patch("renai.utils.models_dev._fetch_models_json", return_value=None) as fetch_models,
+    ):
+        assert is_catalog_available() is False
+        # Backdate the failure past the TTL (monotonic clock, no sleep).
+        models_dev._catalog_fetch_failure_state["failed_at"] = (
+            time.monotonic() - models_dev.FETCH_FAILURE_TTL_SEC - 1
+        )
+        assert is_catalog_available() is False
+
+    assert fetch_catalog.call_count == 2
+    assert fetch_models.call_count == 2
+
+
+def test_successful_fetch_clears_failure_memo(tmp_path):
+    """A successful fetch after a failure clears the memo (#369)."""
+    cache_file = tmp_path / "models_dev_cache.json"
+    payload = {
+        "models": {"openai/gpt-4o": {"modalities": {"input": ["text", "image"]}}},
+        "providers": {"openai": {"id": "openai", "npm": "@ai-sdk/openai"}},
+    }
+
+    with (
+        patch("renai.utils.models_dev.CACHE_FILE", cache_file),
+        patch("renai.utils.models_dev._fetch_catalog_json", return_value=None) as fetch_catalog,
+        patch("renai.utils.models_dev._fetch_models_json", return_value=None),
+    ):
+        assert is_catalog_available() is False
+        assert models_dev._catalog_fetch_failure_state["failed_at"] is not None
+
+        fetch_catalog.return_value = payload
+        assert is_catalog_available(force_refresh=True) is True
+        assert models_dev._catalog_fetch_failure_state["failed_at"] is None
+
+        # The fresh cache now serves without further fetches.
+        calls_after_success = fetch_catalog.call_count
+        assert is_catalog_available() is True
+        assert fetch_catalog.call_count == calls_after_success
+
+
+def test_fetch_failure_memo_is_keyed_by_cache_file(tmp_path):
+    """A failure memoized for one cache file must not suppress another (#369)."""
+    cache_a = tmp_path / "a" / "models_dev_cache.json"
+    cache_b = tmp_path / "b" / "models_dev_cache.json"
+
+    with (
+        patch("renai.utils.models_dev._fetch_catalog_json", return_value=None) as fetch_catalog,
+        patch("renai.utils.models_dev._fetch_models_json", return_value=None),
+    ):
+        with patch("renai.utils.models_dev.CACHE_FILE", cache_a):
+            assert is_catalog_available() is False
+        with patch("renai.utils.models_dev.CACHE_FILE", cache_b):
+            assert is_catalog_available() is False
+
+    assert fetch_catalog.call_count == 2
+
+
+def test_expired_providers_only_cache_falls_back_without_warning(tmp_path, caplog):
+    """Stale providers-only cache: served as loaded, still unavailable (#369).
+
+    Fetch fails, the stale payload is returned to provider consumers, no
+    unavailable warning fires, and the memoized failure suppresses a
+    second fetch round within the TTL.
+    """
+    cache_file = tmp_path / "models_dev_cache.json"
+    providers = {"anthropic": {"id": "anthropic", "npm": "@ai-sdk/anthropic"}}
+    _write_catalog_cache(cache_file, {"providers": providers, "models": {}})
+    stale_mtime = time.time() - CACHE_EXPIRY - 60
+    os.utime(cache_file, (stale_mtime, stale_mtime))
+    caplog.set_level("WARNING", logger="renai.utils.models_dev")
+
+    with (
+        patch("renai.utils.models_dev.CACHE_FILE", cache_file),
+        patch("renai.utils.models_dev._fetch_catalog_json", return_value=None) as fetch_catalog,
+        patch("renai.utils.models_dev._fetch_models_json", return_value=None) as fetch_models,
+    ):
+        assert get_providers_catalog(openai_only=False) == providers
+        assert is_catalog_available() is False
+
+    fetch_catalog.assert_called_once()
+    fetch_models.assert_called_once()
+    assert _unavailable_warning_records(caplog) == []
+
+
 def test_is_catalog_available_false_for_filtered_empty_view(tmp_path, caplog):
     cache_file = tmp_path / "models_dev_cache.json"
     raw = {

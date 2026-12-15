@@ -539,5 +539,14 @@ class TestBookProcessor:
         assert processor.vision_provider == "deepinfra"
         assert processor.vision_model == "text-model"
 
+        # Assigning through the vision_llm_engine property writes through to
+        # the visual processor, so execution and identity move together.
+        processor.vision_llm_engine = vision_engine
+        assert processor.visual_processor.llm_engine is vision_engine
+        assert processor.vision_llm_engine is vision_engine
+        assert processor.vision_available is True
+        assert processor.vision_provider == "anthropic"
+        assert processor.vision_model == "claude-vision"
+
 
 # Simplified version for the plan
