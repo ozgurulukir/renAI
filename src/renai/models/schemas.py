@@ -119,8 +119,12 @@ class ProcessingConfig(BaseModel):
         )
 
         # Resolved values get the same treatment: resolvers can return
-        # whitespace from patched/unvalidated settings (#378).
-        provider = vision_provider or (get_effective_vision_provider() or "").strip()
+        # whitespace from patched/unvalidated settings (#378). Mirror the
+        # resolved-model guard below: only strip str values, and let a
+        # non-str fall back to "" (the provider field's empty value, as
+        # the previous ``(or "").strip()`` did for None) instead of raising.
+        resolved_provider = vision_provider or get_effective_vision_provider()
+        provider = resolved_provider.strip() if isinstance(resolved_provider, str) else ""
         object.__setattr__(self, "effective_vision_provider", provider)
         # An empty resolved provider must not delegate to
         # get_effective_vision_model: it re-resolves the provider
