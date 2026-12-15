@@ -315,6 +315,65 @@ def test_setup_move_folders_assigns_quarantine_flags_unconditionally(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_move_fallback_recreates_quarantine_dir_after_toggle_off_reset():
+    """MOVE fallback still quarantines after toggle-off cleared the dir pointers.
+
+    ``setup_move_folders`` assigns the flags unconditionally, so re-setup
+    with the flags off clears ``needs_scan_dir``/``scan_failures_dir``. The
+    MOVE fallback does not depend on those pointers: ``_quarantine_dir_path``
+    lazily recreates the ``Needs_Scan`` dir under ``fallback_base_dir`` on
+    the next quarantine.
+    """
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_path = Path(tmpdir)
+
+        test_file = tmp_path / "scan_me.pdf"
+        test_file.write_bytes(b"fake pdf content")
+
+        mock_ocr_engine = MagicMock()
+        mock_ocr_engine.extract_text = AsyncMock(return_value="OCR text")
+
+        with patch("renai.processors.text_extractor.get_extractor") as mock_get_extractor:
+            mock_extractor = MagicMock()
+            mock_extractor.name = "pymupdf"
+            mock_extractor.extract_text = MagicMock(return_value="short")
+            mock_get_extractor.return_value = mock_extractor
+
+            with (
+                patch("renai.processors.text_extractor.read_text_cache", return_value=None),
+                patch("renai.processors.text_extractor.write_text_cache"),
+            ):
+                extractor = TextExtractor(
+                    ocr_engine=mock_ocr_engine,
+                    extractor_name="pymupdf",
+                    text_extraction="regular",
+                    min_sufficient_text=100,
+                )
+                extractor.setup_move_folders(
+                    tmp_path, skip_ocr_checks=True, move_scan_failures=True
+                )
+                assert extractor.quarantine.needs_scan_dir is not None
+
+                extractor.setup_move_folders(
+                    tmp_path, skip_ocr_checks=False, move_scan_failures=False
+                )
+                assert extractor.skip_scan_files is False
+                assert extractor.move_scan_failures is False
+                assert extractor.quarantine.needs_scan_dir is None
+                assert extractor.quarantine.scan_failures_dir is None
+                # Remove the on-disk dir so recreation is observable, not reuse.
+                (tmp_path / "Needs_Scan").rmdir()
+
+                result = await extractor.extract(test_file, fallback=FallbackMode.MOVE_TO_FOLDER)
+
+        assert result == ""
+        assert not test_file.exists()
+        assert (tmp_path / "Needs_Scan" / "scan_me.pdf").exists()
+        assert extractor.quarantine.needs_scan_dir == tmp_path / "Needs_Scan"
+        mock_ocr_engine.extract_text.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_cached_ocr_text_not_served_when_skip_scan_files_enabled():
     """End-to-end #360: OCR text cached with skip off must miss when skip is on.
 

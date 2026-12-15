@@ -187,6 +187,26 @@ class TestOCRKnobsReachTextCacheFingerprint:
         assert first != second
 
     @pytest.mark.asyncio
+    async def test_both_quarantine_flags_change_changes_settings_fingerprint(
+        self, tmp_path: Path
+    ) -> None:
+        """(True, True) must differ from each single-flag combo (#360, swap-proof)."""
+        engine = OCREngine(use_mutool=False, silent=True, ocr_lang="eng")
+        both_off = await self._fingerprint_for(
+            tmp_path, engine, skip_scan_files=False, move_scan_failures=False
+        )
+        skip_only = await self._fingerprint_for(
+            tmp_path, engine, skip_scan_files=True, move_scan_failures=False
+        )
+        move_only = await self._fingerprint_for(
+            tmp_path, engine, skip_scan_files=False, move_scan_failures=True
+        )
+        both_on = await self._fingerprint_for(
+            tmp_path, engine, skip_scan_files=True, move_scan_failures=True
+        )
+        assert len({both_off, skip_only, move_only, both_on}) == 4
+
+    @pytest.mark.asyncio
     async def test_head_pages_change_changes_settings_fingerprint(self, tmp_path: Path) -> None:
         first = await self._fingerprint_for(
             tmp_path, OCREngine(use_mutool=False, silent=True, ocr_lang="eng", head_pages=5)
