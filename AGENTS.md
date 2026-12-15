@@ -99,9 +99,10 @@ Formatting, Ruff rule selection, and Pyright settings live in `pyproject.toml` a
 CI workflow (`.github/workflows/ci.yml`) runs on `push` (`main`, `develop`) and `pull_request` (`main`):
 
 - **test**: `uv sync --frozen --group test` -> `uv run pytest tests/ -v --tb=short --cov=src/renai --cov-report=xml --cov-report=term-missing --cov-fail-under=90` (with `mupdf-tools` installed).
-- **lint**: `uv sync --frozen --group lint` -> `uv run ruff check src/ tests/` + `uv run ruff format --check src/ tests/` + `uv run pyright src/renai`.
+- **lint**: `uv sync --frozen --group lint` -> `uv run ruff check src/ tests/ scripts/` + `uv run ruff format --check src/ tests/ scripts/` + `uv run pyright src/renai`.
+- **test-macos**: platform-sensitive subset (`tests/test_folder_rules.py`, `tests/test_provider_keys_and_config.py`) on `macos-latest`, covering APFS case-folding behavior Ubuntu CI cannot reproduce.
 - **build**: `uv build` (verified clean `sdist` allowlist in `pyproject.toml`, wheel install + `renai --help`, bundled `prompts/*.txt` and `config/*.default.toml`).
-- **Markdown**: `rumdl check .` (rules in `.rumdl.toml`).
+- **Markdown**: `uvx rumdl@0.2.14 check .` (rules in `.rumdl.toml`; version pinned so CI and local runs agree).
 
 ## Pull Request & Commit Guidelines
 
@@ -109,7 +110,7 @@ CI workflow (`.github/workflows/ci.yml`) runs on `push` (`main`, `develop`) and 
 - Run before committing or opening a PR:
 
   ```bash
-  uv run ruff check src/ tests/ && uv run ruff format --check src/ tests/ && uv run pyright src/renai && uv run pytest tests/ -v --cov=src/renai --cov-fail-under=90 && rumdl check .
+  uv run ruff check src/ tests/ scripts/ && uv run ruff format --check src/ tests/ scripts/ && uv run pyright src/renai && uv run pytest tests/ -v --cov=src/renai --cov-fail-under=90 && uvx rumdl@0.2.14 check .
   ```
 
 - When changing CLI flags, settings, or user-visible behavior, update `README.md`, relevant [`docs/`](docs/index.md) pages, and `CHANGELOG.md`.

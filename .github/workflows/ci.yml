@@ -79,13 +79,64 @@ jobs:
         run: uv sync --frozen --group lint
 
       - name: Run ruff (linting)
-        run: uv run ruff check src/ tests/
+        run: uv run ruff check src/ tests/ scripts/
 
       - name: Run ruff (formatting)
-        run: uv run ruff format --check src/ tests/
+        run: uv run ruff format --check src/ tests/ scripts/
 
       - name: Run pyright (type checking)
         run: uv run pyright src/renai
+
+  markdown:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          uv-version: "0.13.1"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      # Pinned rumdl version: CI must reproduce the exact checker contributors
+      # run locally (AGENTS.md / CONTRIBUTING.md pin the same version).
+      # Bump deliberately — Dependabot does not see a uvx pin.
+      - name: Run rumdl (Markdown linting)
+        run: uvx rumdl@0.2.14 check .
+
+  test-macos:
+    # Folder-rule path matching is platform-sensitive (macOS case folding in
+    # config/folder_rules.py); Ubuntu CI cannot catch APFS/normcase drift.
+    # Subset job: only the platform-sensitive suites, to keep the slower
+    # macOS runners cheap (#368).
+    runs-on: macos-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          uv-version: "0.13.1"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync --frozen --group test
+
+      - name: Run platform-sensitive tests
+        run: uv run pytest tests/test_folder_rules.py tests/test_provider_keys_and_config.py -v --tb=short
 
   build:
     runs-on: ubuntu-latest

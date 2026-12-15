@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI now lints `scripts/` alongside `src/` and `tests/`, runs Markdown checks with a pinned `rumdl@0.2.14`, and runs the platform-sensitive folder-rule/provider-config suites on macOS so APFS case-folding regressions surface in CI instead of only on a contributor's machine (issue #368). A smoke test also pins the benchmark script's `MockProcessor` against the real `collect_files` contract.
 - The `process` vision-model guard now derives everything from the built `ProcessingConfig` (the documented SSoT): the `is_vision_required` predicate and the effective vision provider/model pair come from the config instead of being re-resolved from CLI flags. The effective vision provider/model are now resolved on `ProcessingConfig` itself (`effective_vision_provider` / `effective_vision_model`), one source of truth shared by the CLI guard, the warning panel, and `setup_engines`. Consequence (accepted): configuration errors — including an invalid settings `fallback_mode` — now surface before the vision-guard abort.
 - `BookProcessor` and `VisualProcessor` now read engine identity (`provider`, `model`, `vision_provider`, `vision_model`) live from the attached engines as read-only properties instead of constructor snapshots, and `VisualProcessor` no longer accepts `provider`/`model` constructor arguments (it never read them). External code that assigned those attributes or passed those kwargs must read/configure the engine instead.
 
