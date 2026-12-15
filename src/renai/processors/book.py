@@ -91,12 +91,12 @@ class BookProcessor:
     @property
     def provider(self) -> str:
         """Text engine's provider, read live from the engine (no snapshot)."""
-        return getattr(self.llm_engine, "provider", "") if self.llm_engine else ""
+        return getattr(self.llm_engine, "provider", "") if self.llm_engine is not None else ""
 
     @property
     def model(self) -> str:
         """Text engine's model, read live from the engine (no snapshot)."""
-        return getattr(self.llm_engine, "model_name", "") if self.llm_engine else ""
+        return getattr(self.llm_engine, "model_name", "") if self.llm_engine is not None else ""
 
     @property
     def _active_vision_engine(self) -> LLMEngine | None:
@@ -463,7 +463,7 @@ class BookProcessor:
             file_path, file_hash=file_hash, fallback=fallback, dry_run=dry_run
         )
 
-        if self.llm_engine and text and text.strip():
+        if self.llm_engine is not None and text and text.strip():
             metadata = await self.llm_engine.get_book_metadata(
                 text, allowed_categories=doc_categories, context_name=file_path.name
             )

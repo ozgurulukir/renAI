@@ -494,9 +494,10 @@ class TestBookProcessor:
     def test_vision_available_mirrors_engine_truthiness(self, mock_ocr, mock_llm):
         """No dedicated vision engine: availability falls back to the text engine.
 
-        BookProcessor resolves ``vision_llm_engine = vision_llm_engine or
-        llm_engine`` at construction, so the gate reads "an LLM engine
-        exists" — exactly what this property preserves.
+        BookProcessor resolves the vision engine at construction as
+        ``vision_llm_engine if vision_llm_engine is not None else llm_engine``,
+        so the gate reads "an LLM engine exists" — exactly what this
+        property preserves.
         """
         processor = BookProcessor(mock_ocr, ProcessingConfig())
         assert processor.vision_available is False
@@ -607,6 +608,12 @@ class TestBookProcessor:
         assert processor.vision_available is True
         assert processor.vision_provider == "anthropic"
         assert processor.vision_model == "claude-vision"
+
+        # The same attached-ness rule holds for the text engine: a
+        # falsy-but-attached text engine still supplies provider/model.
+        text_processor = BookProcessor(mock_ocr, ProcessingConfig(), falsy_engine)
+        assert text_processor.provider == "anthropic"
+        assert text_processor.model == "claude-vision"
 
 
 # Simplified version for the plan

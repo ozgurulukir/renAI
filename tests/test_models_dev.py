@@ -408,9 +408,11 @@ def test_concurrent_catalog_callers_share_single_fetch_round(tmp_path):
 
     results: list[dict] = []
     errors: list[Exception] = []
+    start_barrier = threading.Barrier(4)
 
     def _call():
         try:
+            start_barrier.wait(timeout=10)
             results.append(get_full_catalog(openai_only=False))
         except Exception as exc:  # surfaced by the assertion below
             errors.append(exc)
@@ -450,9 +452,11 @@ def test_concurrent_catalog_callers_share_single_failure_round(tmp_path):
 
     results: list[dict] = []
     errors: list[Exception] = []
+    start_barrier = threading.Barrier(4)
 
     def _call():
         try:
+            start_barrier.wait(timeout=10)
             results.append(get_full_catalog(openai_only=False))
         except Exception as exc:  # surfaced by the assertion below
             errors.append(exc)

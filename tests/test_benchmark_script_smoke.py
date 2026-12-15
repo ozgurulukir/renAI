@@ -82,7 +82,13 @@ def test_benchmark_script_imports_standalone_in_subprocess(tmp_path):
     (no ``__main__`` run): fast, hermetic, no benchmark tree created.
     """
     env = {k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "PYTHONHOME"}}
-    env["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
+    paths = sysconfig.get_paths()
+    pythonpath: list[str] = []
+    for key in ("purelib", "platlib"):
+        value = paths.get(key)
+        if value and value not in pythonpath:
+            pythonpath.append(value)
+    env["PYTHONPATH"] = os.pathsep.join(pythonpath)
     env["HOME"] = str(tmp_path)
 
     code = (
