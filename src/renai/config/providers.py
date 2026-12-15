@@ -105,7 +105,7 @@ def get_api_key(provider: str) -> str | None:
     secret_key = _secret_api_key(prov, provider)
     raw_table_key = app.providers[provider].api_key if provider in app.providers else None
     # Non-string table keys count as unset, mirroring get_base_url (#381).
-    table_key = raw_table_key.strip() or None if isinstance(raw_table_key, str) else None
+    table_key = (raw_table_key.strip() or None) if isinstance(raw_table_key, str) else None
 
     sources = [
         (env_key, "environment"),

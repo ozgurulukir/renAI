@@ -237,6 +237,26 @@ class TestNewSettingsDefaults:
         assert settings.openai_api_key is None
         assert settings.custom_api_key == "not-required"
 
+    def test_provider_settings_api_key_whitespace_from_secrets_file(self, tmp_path, monkeypatch):
+        """Whitespace-only secrets.toml key values normalize like direct construction (#385)."""
+        secrets_file = tmp_path / "secrets.toml"
+        secrets_file.write_text(
+            'openai_api_key = " sk-from-file "\n'
+            'deepinfra_api_key = " "\n'
+            'custom_api_key = " not-required "\n',
+            encoding="utf-8",
+        )
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        monkeypatch.delenv("DEEPINFRA_API_KEY", raising=False)
+        monkeypatch.delenv("CUSTOM_API_KEY", raising=False)
+
+        with patch("renai.config.constants.SECRETS_FILE", secrets_file):
+            settings = ProviderSettings()
+
+        assert settings.openai_api_key == "sk-from-file"
+        assert settings.deepinfra_api_key is None
+        assert settings.custom_api_key == "not-required"
+
 
 def test_env_overrides_toml_precedence(tmp_path, monkeypatch):
     """Env vars take precedence over TOML config in AppSettings and ProviderSettings."""
@@ -634,6 +654,22 @@ class TestApiKeyPrecedence:
             assert get_api_key("openai") == "key-from-secrets"
 
         assert not [r for r in caplog.records if "multiple places" in r.message]
+
+    def test_blank_env_key_not_listed_in_multi_source_warning(self, monkeypatch, caplog):
+        """A blank env key is not listed as a configured source in the warning (#385)."""
+        import logging
+
+        monkeypatch.setenv("OPENAI_API_KEY", " ")
+        self._patched_settings_raw("key-from-table", "key-from-secrets", monkeypatch)
+
+        from renai.config.providers import get_api_key
+
+        with caplog.at_level(logging.WARNING, logger="renai.config.providers"):
+            assert get_api_key("openai") == "key-from-secrets"
+
+        warnings = [r for r in caplog.records if "multiple places" in r.message]
+        assert len(warnings) == 1
+        assert "(secrets.toml, settings.toml providers table)" in warnings[0].message
 
     def test_blank_secret_key_falls_through_to_table(self, monkeypatch):
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)
