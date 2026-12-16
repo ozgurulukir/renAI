@@ -53,6 +53,12 @@ class MetadataRequest:
     ``vision_provider``/``vision_model`` for the vision engine. The middleware
     picks the producing identity from the observed extraction outcome instead
     of duplicating the request-flag-vs-instance-attribute decision.
+
+    ``text_fingerprint`` carries the extractor's settings fingerprint for
+    doc-mode requests: middleware composes it into the row's version
+    fingerprint so text-produced metadata shares the text cache's freshness
+    contract (vision/image rows consume pixels only and stay on the bare
+    app/prompts/schemas fingerprint).
     """
 
     file_path: Path
@@ -70,6 +76,7 @@ class MetadataRequest:
     doc_categories: dict[str, list] | None = None
     image_categories: dict[str, list] | None = None
     rule_signature: str | None = None
+    text_fingerprint: str | None = None
 
     @property
     def is_img_mode(self) -> bool:
@@ -214,6 +221,14 @@ def _cache_lookup(request: MetadataRequest) -> tuple[Any, bool] | None:
             return None
 
         current_version = metadata_version_fingerprint()
+        if source.is_vision_doc is False and request.text_fingerprint is not None:
+            # Text-produced rows derive from the knob-dependent extraction, so
+            # they share the text cache's freshness contract (#246 fingerprint
+            # knobs). Discriminating on the persisted row flag — not the
+            # request flags — also gates text-success rows written under a
+            # --fallback vision namespace, while genuine vision/image rows
+            # (pixels only) stay on the bare fingerprint.
+            current_version = f"{current_version}:{request.text_fingerprint}"
         stored_version = source.version_fingerprint
         if (stored_version or "") != current_version:
             # Prompt/schema/app-version change (#247): the stored row predates
@@ -318,6 +333,14 @@ def with_metadata_cache() -> Callable[
                 else:
                     provider = request.provider
                     model = request.model
+                # Text-produced rows store the composed fingerprint (see
+                # _cache_lookup); None lets the manager default to the bare
+                # app/prompts/schemas fingerprint for vision/image rows.
+                version_fingerprint = (
+                    f"{metadata_version_fingerprint()}:{request.text_fingerprint}"
+                    if is_vision_fallback is False and request.text_fingerprint is not None
+                    else None
+                )
                 await asyncio.to_thread(
                     write_metadata_cache,
                     request.cache_key,
@@ -326,6 +349,7 @@ def with_metadata_cache() -> Callable[
                     rule_signature=_effective_rule_signature(request),
                     produced_provider=provider,
                     produced_model=model,
+                    version_fingerprint=version_fingerprint,
                 )
 
             return metadata, is_vision_fallback

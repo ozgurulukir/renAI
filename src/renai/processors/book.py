@@ -306,6 +306,10 @@ class BookProcessor:
             doc_categories=folder_rule.categories if folder_rule else None,
             image_categories=folder_rule.image_categories if folder_rule else None,
             rule_signature=rule_cache_signature(folder_rule, mode=cache_mode),
+            # Doc-mode rows can be text-produced, so the request carries the
+            # extractor's settings fingerprint for the freshness gate; image
+            # rows consume pixels only and never gate on it.
+            text_fingerprint=(None if is_img_mode else self.text_extractor.settings_fingerprint()),
         )
 
     @with_metadata_cache()
