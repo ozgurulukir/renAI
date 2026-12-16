@@ -725,6 +725,20 @@ class TestGetDefaultModel:
         with patch.dict("os.environ", {"CUSTOM_MODEL": "custom-llama"}, clear=True):
             assert get_default_model("unknown_provider") == "custom-llama"
 
+    def test_unknown_provider_blank_env_model_is_unset(self):
+        """Whitespace-only CUSTOM_MODEL counts as unset, not a model name (#381)."""
+        from renai.config import get_default_model
+
+        with patch.dict("os.environ", {"CUSTOM_MODEL": " "}, clear=True):
+            assert get_default_model("unknown_provider") == "llama3"
+
+    def test_unknown_provider_padded_env_model_is_stripped(self):
+        """Padded CUSTOM_MODEL is stripped before use (#381)."""
+        from renai.config import get_default_model
+
+        with patch.dict("os.environ", {"CUSTOM_MODEL": " custom-llama "}, clear=True):
+            assert get_default_model("unknown_provider") == "custom-llama"
+
 
 class TestSettingsAccessorFunctions:
     """Test accessor functions in settings.py."""
@@ -954,6 +968,54 @@ class TestGetBaseUrl:
         from renai.config import get_base_url
 
         with patch("renai.config.provider_settings.custom_api_base_url", ""):
+            with patch.dict("os.environ", {}, clear=True):
+                assert get_base_url("unknown_provider") == "http://localhost:8000/v1"
+
+    def test_get_base_url_unknown_provider_blank_env_is_unset(self):
+        """Whitespace-only CUSTOM_API_BASE_URL counts as unset (#381)."""
+        from renai.config import get_base_url
+
+        with patch("renai.config.provider_settings.custom_api_base_url", ""):
+            with patch.dict("os.environ", {"CUSTOM_API_BASE_URL": " "}, clear=True):
+                assert get_base_url("unknown_provider") == "http://localhost:8000/v1"
+
+    def test_get_base_url_unknown_provider_padded_env_is_stripped(self):
+        """Padded CUSTOM_API_BASE_URL is stripped before use (#381)."""
+        from renai.config import get_base_url
+
+        with patch("renai.config.provider_settings.custom_api_base_url", ""):
+            with patch.dict("os.environ", {"CUSTOM_API_BASE_URL": " http://env/v1 "}, clear=True):
+                assert get_base_url("unknown_provider") == "http://env/v1"
+
+    def test_get_base_url_unknown_provider_blank_field_env_wins_stripped(self):
+        """Whitespace-only custom_api_base_url counts as unset (#381)."""
+        from renai.config import get_base_url
+
+        with patch("renai.config.provider_settings.custom_api_base_url", " "):
+            with patch.dict("os.environ", {"CUSTOM_API_BASE_URL": " http://env/v1 "}, clear=True):
+                assert get_base_url("unknown_provider") == "http://env/v1"
+
+    def test_get_base_url_unknown_provider_padded_field_is_stripped(self):
+        """Padded custom_api_base_url is stripped and wins over env (#381)."""
+        from renai.config import get_base_url
+
+        with patch("renai.config.provider_settings.custom_api_base_url", " http://field/v1 "):
+            with patch.dict("os.environ", {"CUSTOM_API_BASE_URL": "http://env/v1"}, clear=True):
+                assert get_base_url("unknown_provider") == "http://field/v1"
+
+    def test_get_base_url_unknown_provider_non_string_field_falls_back_to_env(self):
+        """Non-string custom_api_base_url counts as unset, not AttributeError (#381)."""
+        from renai.config import get_base_url
+
+        with patch("renai.config.provider_settings.custom_api_base_url", 123):
+            with patch.dict("os.environ", {"CUSTOM_API_BASE_URL": " http://env/v1 "}, clear=True):
+                assert get_base_url("unknown_provider") == "http://env/v1"
+
+    def test_get_base_url_unknown_provider_non_string_field_falls_back_to_default(self):
+        """Non-string custom_api_base_url with no env falls back to localhost (#381)."""
+        from renai.config import get_base_url
+
+        with patch("renai.config.provider_settings.custom_api_base_url", 123):
             with patch.dict("os.environ", {}, clear=True):
                 assert get_base_url("unknown_provider") == "http://localhost:8000/v1"
 
@@ -1255,87 +1317,348 @@ class TestGetEffectiveVisionModel:
 
 
 class TestProcessingConfigEffectiveVisionTarget:
-    """Test ProcessingConfig.effective_vision_provider / effective_vision_model (SSoT).
+    """Test the frozen effective vision pair on ProcessingConfig (#362).
 
-    These properties are the single source of truth for the vision-target
-    precedence previously duplicated across the CLI warning panel, the CLI
-    vision guard, and ``setup_engines`` (orchestrator). The lazy imports
-    resolve through the ``renai.config`` module attribute at call time, so
-    patches on ``renai.config.*`` stay visible — the same resolution
-    semantics the replaced call sites had.
+    The pair is resolved once at construction (single population path) and
+    frozen for the instance's lifetime, so patches on ``renai.config.*``
+    must be in place before construction — later settings mutations cannot
+    change an existing instance.
     """
 
     def test_effective_vision_provider_returns_explicit_override(self):
-        """A config-level vision_provider wins and settings are not consulted."""
+        """A config-level vision_provider wins; the settings provider resolver is not consulted."""
         # Arrange
         from renai.models.schemas import ProcessingConfig
 
-        config = ProcessingConfig(vision_provider="openrouter")
-
-        with patch("renai.config.get_effective_vision_provider") as mock_settings_resolve:
+        with patch("renai.config.get_effective_vision_provider") as mock_provider_resolve:
             # Act
-            result = config.effective_vision_provider
+            config = ProcessingConfig(vision_provider="openrouter")
 
             # Assert
-            assert result == "openrouter"
-            mock_settings_resolve.assert_not_called()
+            assert config.effective_vision_provider == "openrouter"
+            mock_provider_resolve.assert_not_called()
 
     def test_effective_vision_provider_falls_back_to_settings(self):
-        """An unset config vision_provider resolves through settings lazily."""
+        """An unset config vision_provider resolves through settings once, at construction."""
         # Arrange
         from renai.models.schemas import ProcessingConfig
 
-        config = ProcessingConfig(vision_provider=None)
-
-        with patch(
-            "renai.config.get_effective_vision_provider", return_value="deepinfra"
-        ) as mock_settings_resolve:
+        with (
+            patch(
+                "renai.config.get_effective_vision_provider", return_value="deepinfra"
+            ) as mock_provider_resolve,
+            patch("renai.config.get_effective_vision_model", return_value="llama-vision"),
+        ):
             # Act
-            result = config.effective_vision_provider
+            config = ProcessingConfig(vision_provider=None)
 
             # Assert
-            assert result == "deepinfra"
-            mock_settings_resolve.assert_called_once_with()
+            assert config.effective_vision_provider == "deepinfra"
+            mock_provider_resolve.assert_called_once_with()
+
+    def test_empty_string_vision_values_are_treated_as_unset(self):
+        """Empty strings freeze like None: resolvers supply the missing half (#373)."""
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        with (
+            patch(
+                "renai.config.get_effective_vision_provider", return_value="deepinfra"
+            ) as mock_provider_resolve,
+            patch(
+                "renai.config.get_effective_vision_model", return_value="llama-vision"
+            ) as mock_model_resolve,
+        ):
+            # Act / Assert: both empty resolves the full pair from settings
+            both_empty = ProcessingConfig(vision_provider="", vision_model="")
+            assert both_empty.effective_vision_provider == "deepinfra"
+            assert both_empty.effective_vision_model == "llama-vision"
+            mock_provider_resolve.assert_called_once_with()
+            mock_model_resolve.assert_called_once_with("deepinfra")
+
+            # Act / Assert: explicit provider, empty model chains through it
+            mock_provider_resolve.reset_mock()
+            mock_model_resolve.reset_mock()
+            provider_only = ProcessingConfig(vision_provider="openrouter", vision_model="")
+            assert provider_only.effective_vision_provider == "openrouter"
+            assert provider_only.effective_vision_model == "llama-vision"
+            mock_provider_resolve.assert_not_called()
+            mock_model_resolve.assert_called_once_with("openrouter")
+
+            # Act / Assert: empty provider, explicit model keeps the model
+            mock_model_resolve.reset_mock()
+            model_only = ProcessingConfig(vision_provider="", vision_model="gpt-4o")
+            assert model_only.effective_vision_provider == "deepinfra"
+            assert model_only.effective_vision_model == "gpt-4o"
+            mock_model_resolve.assert_not_called()
+
+    def test_whitespace_only_vision_values_are_treated_as_unset(self):
+        """Whitespace-only inputs freeze like None/"" and raw fields normalize (#378)."""
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        with (
+            patch(
+                "renai.config.get_effective_vision_provider", return_value="deepinfra"
+            ) as mock_provider_resolve,
+            patch(
+                "renai.config.get_effective_vision_model", return_value="llama-vision"
+            ) as mock_model_resolve,
+        ):
+            # Act / Assert: whitespace-only provider resolves through settings
+            provider_blank = ProcessingConfig(vision_provider=" ", vision_model=None)
+            assert provider_blank.effective_vision_provider == "deepinfra"
+            assert provider_blank.effective_vision_model == "llama-vision"
+            assert provider_blank.vision_provider is None
+            mock_provider_resolve.assert_called_once_with()
+            mock_model_resolve.assert_called_once_with("deepinfra")
+
+            # Act / Assert: whitespace-only model chains through the provider
+            mock_provider_resolve.reset_mock()
+            mock_model_resolve.reset_mock()
+            model_blank = ProcessingConfig(vision_provider="openai", vision_model="  ")
+            assert model_blank.effective_vision_provider == "openai"
+            assert model_blank.effective_vision_model == "llama-vision"
+            assert model_blank.vision_model is None
+            mock_provider_resolve.assert_not_called()
+            mock_model_resolve.assert_called_once_with("openai")
+
+            # Act / Assert: whitespace-only model with unset provider
+            mock_provider_resolve.reset_mock()
+            mock_model_resolve.reset_mock()
+            unset_provider_model_blank = ProcessingConfig(vision_provider=None, vision_model=" ")
+            assert unset_provider_model_blank.effective_vision_provider == "deepinfra"
+            assert unset_provider_model_blank.effective_vision_model == "llama-vision"
+            assert unset_provider_model_blank.vision_model is None
+
+            # Act / Assert: whitespace provider + explicit model keeps the model
+            mock_provider_resolve.reset_mock()
+            mock_model_resolve.reset_mock()
+            model_only = ProcessingConfig(vision_provider=" ", vision_model="gpt-4o")
+            assert model_only.effective_vision_provider == "deepinfra"
+            assert model_only.effective_vision_model == "gpt-4o"
+            assert model_only.vision_provider is None
+            mock_provider_resolve.assert_called_once_with()
+            mock_model_resolve.assert_not_called()
+
+            # Act / Assert: padded values strip to the real pair, no resolvers
+            mock_provider_resolve.reset_mock()
+            mock_model_resolve.reset_mock()
+            padded = ProcessingConfig(vision_provider=" openai ", vision_model=" gpt-4o ")
+            assert padded.effective_vision_provider == "openai"
+            assert padded.effective_vision_model == "gpt-4o"
+            assert padded.vision_provider == "openai"
+            assert padded.vision_model == "gpt-4o"
+            mock_provider_resolve.assert_not_called()
+            mock_model_resolve.assert_not_called()
+
+    def test_resolved_whitespace_values_are_stripped_when_frozen(self):
+        """Resolvers returning padded/blank values freeze stripped (#378).
+
+        Pins the resolved-value stripping in the freeze: padded provider
+        and model values strip, a whitespace-only resolved model freezes
+        as None, and a whitespace-only resolved provider freezes as ""
+        without consulting the model resolver.
+        """
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        with (
+            patch(
+                "renai.config.get_effective_vision_provider", return_value=" openai "
+            ) as mock_provider_resolve,
+            patch(
+                "renai.config.get_effective_vision_model", return_value=" llama-vision "
+            ) as mock_model_resolve,
+        ):
+            # Act / Assert: padded resolved values strip; model chains the stripped provider
+            config = ProcessingConfig()
+            assert config.effective_vision_provider == "openai"
+            assert config.effective_vision_model == "llama-vision"
+            mock_provider_resolve.assert_called_once_with()
+            mock_model_resolve.assert_called_once_with("openai")
+
+            # Act / Assert: whitespace-only resolved model freezes as None
+            mock_provider_resolve.reset_mock()
+            mock_model_resolve.reset_mock()
+            mock_model_resolve.return_value = " "
+            blank_model = ProcessingConfig()
+            assert blank_model.effective_vision_provider == "openai"
+            assert blank_model.effective_vision_model is None
+            mock_model_resolve.assert_called_once_with("openai")
+
+            # Act / Assert: whitespace-only resolved provider freezes as ""
+            # and never delegates to the model resolver
+            mock_provider_resolve.reset_mock()
+            mock_model_resolve.reset_mock()
+            mock_provider_resolve.return_value = " "
+            blank_provider = ProcessingConfig()
+            assert blank_provider.effective_vision_provider == ""
+            assert blank_provider.effective_vision_model is None
+            mock_provider_resolve.assert_called_once_with()
+            mock_model_resolve.assert_not_called()
+
+    def test_whitespace_assignment_copy_and_construct_refreeze_as_unset(self):
+        """Assignment, model_copy and model_construct all normalize whitespace (#378)."""
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        with (
+            patch(
+                "renai.config.get_effective_vision_provider", return_value="deepinfra"
+            ) as mock_provider_resolve,
+            patch(
+                "renai.config.get_effective_vision_model", return_value="llama-vision"
+            ) as mock_model_resolve,
+        ):
+            config = ProcessingConfig(vision_provider="openai", vision_model="gpt-4o")
+
+            # Act / Assert: assignment of a whitespace-only provider re-freezes
+            config.vision_provider = " "
+            assert config.vision_provider is None
+            assert config.effective_vision_provider == "deepinfra"
+            assert config.effective_vision_model == "gpt-4o"
+            mock_model_resolve.assert_not_called()
+
+            # Act / Assert: model_copy with a whitespace-only model re-freezes
+            mock_model_resolve.reset_mock()
+            copied = config.model_copy(update={"vision_model": "  "})
+            assert copied.vision_model is None
+            assert copied.effective_vision_provider == "deepinfra"
+            assert copied.effective_vision_model == "llama-vision"
+            mock_model_resolve.assert_called_once_with("deepinfra")
+
+            # Act / Assert: model_construct (no validators) still normalizes
+            mock_provider_resolve.reset_mock()
+            mock_model_resolve.reset_mock()
+            constructed = ProcessingConfig.model_construct(vision_provider=" ", vision_model=None)
+            assert constructed.vision_provider is None
+            assert constructed.effective_vision_provider == "deepinfra"
+            assert constructed.effective_vision_model == "llama-vision"
+            mock_model_resolve.assert_called_once_with("deepinfra")
+
+    def test_padded_assignment_and_copy_strip_explicit_values(self):
+        """Padded explicit values strip on assignment and model_copy, not only construction (#378)."""
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        config = ProcessingConfig(vision_provider="openai", vision_model="gpt-4o")
+
+        # Act / Assert: padded assignment strips the raw and frozen provider
+        config.vision_provider = " deepinfra "
+        assert config.vision_provider == "deepinfra"
+        assert config.effective_vision_provider == "deepinfra"
+        assert config.effective_vision_model == "gpt-4o"
+
+        # Act / Assert: padded assignment strips the raw and frozen model
+        config.vision_model = " gpt-4o-mini "
+        assert config.vision_model == "gpt-4o-mini"
+        assert config.effective_vision_model == "gpt-4o-mini"
+
+        # Act / Assert: padded model_copy update strips the copy, original untouched
+        copied = config.model_copy(
+            update={"vision_provider": " openrouter ", "vision_model": " gpt-4o "}
+        )
+        assert copied.vision_provider == "openrouter"
+        assert copied.vision_model == "gpt-4o"
+        assert copied.effective_vision_provider == "openrouter"
+        assert copied.effective_vision_model == "gpt-4o"
+        assert config.vision_provider == "deepinfra"
+        assert config.effective_vision_provider == "deepinfra"
+
+    def test_empty_resolved_provider_with_explicit_model_freezes_empty_pair(self):
+        """("", explicit model) freezes without raising; the CLI guard rejects it (#378).
+
+        Raising in the freeze would break text-only runs with stale vision
+        config and two-step assignment, so the pair is frozen as-is and
+        ``check_vision_model_guard`` is the layer that aborts.
+        """
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        with (
+            patch(
+                "renai.config.get_effective_vision_provider", return_value=""
+            ) as mock_provider_resolve,
+            patch(
+                "renai.config.get_effective_vision_model", return_value="llama-vision"
+            ) as mock_model_resolve,
+        ):
+            # Act
+            config = ProcessingConfig(vision_model="gpt-4o")
+
+            # Assert
+            assert config.effective_vision_provider == ""
+            assert config.effective_vision_model == "gpt-4o"
+            mock_provider_resolve.assert_called_once_with()
+            mock_model_resolve.assert_not_called()
 
     def test_effective_vision_model_returns_explicit_override(self):
-        """A config-level vision_model wins and settings are not consulted."""
+        """A config-level vision_model wins; the settings model resolver is not consulted."""
         # Arrange
         from renai.models.schemas import ProcessingConfig
 
-        config = ProcessingConfig(vision_model="gpt-4o")
-
-        with patch("renai.config.get_effective_vision_model") as mock_settings_resolve:
+        with patch("renai.config.get_effective_vision_model") as mock_model_resolve:
             # Act
-            result = config.effective_vision_model
+            config = ProcessingConfig(vision_model="gpt-4o")
 
             # Assert
-            assert result == "gpt-4o"
-            mock_settings_resolve.assert_not_called()
+            assert config.effective_vision_model == "gpt-4o"
+            mock_model_resolve.assert_not_called()
 
     def test_effective_vision_model_chains_through_effective_provider(self):
         """An unset vision_model resolves against the resolved provider, not a raw one.
 
         The stored settings model only applies when it belongs to the
-        effective provider, so the property must pass the resolved provider
-        into the settings resolver.
+        effective provider, so construction must pass the resolved provider
+        into the settings resolver — exactly once, with no second provider
+        resolution for the model.
         """
         # Arrange
         from renai.models.schemas import ProcessingConfig
 
-        config = ProcessingConfig(vision_provider="openrouter", vision_model=None)
-
         with (
-            patch("renai.config.get_effective_vision_provider", return_value="openrouter"),
+            patch("renai.config.get_effective_vision_provider") as mock_provider_resolve,
             patch(
                 "renai.config.get_effective_vision_model", return_value="openai/gpt-4-vision"
-            ) as mock_settings_resolve,
+            ) as mock_model_resolve,
         ):
-            # Act
-            result = config.effective_vision_model
+            # Act: explicit provider, unset model
+            config = ProcessingConfig(vision_provider="openrouter", vision_model=None)
 
             # Assert
-            assert result == "openai/gpt-4-vision"
-            mock_settings_resolve.assert_called_once_with("openrouter")
+            assert config.effective_vision_model == "openai/gpt-4-vision"
+            mock_model_resolve.assert_called_once_with("openrouter")
+            mock_provider_resolve.assert_not_called()
+
+    def test_empty_resolved_provider_does_not_reresolve_for_model(self):
+        """A provider resolving to "" must not trigger a second resolution (#373).
+
+        ``get_effective_vision_model("")`` re-resolves the provider
+        internally, so the frozen pair could pair an empty provider with
+        another provider's model. With no provider there is no model to
+        chain through: the pair is ``("", None)`` and the model resolver
+        is never consulted.
+        """
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        with (
+            patch(
+                "renai.config.get_effective_vision_provider", return_value=""
+            ) as mock_provider_resolve,
+            patch(
+                "renai.config.get_effective_vision_model", return_value="deepinfra-model"
+            ) as mock_model_resolve,
+        ):
+            # Act
+            config = ProcessingConfig()
+
+            # Assert
+            assert config.effective_vision_provider == ""
+            assert config.effective_vision_model is None
+            mock_provider_resolve.assert_called_once_with()
+            mock_model_resolve.assert_not_called()
 
     def test_effective_vision_target_composes_real_settings(self):
         """Composes both resolvers against real settings, honoring the belonging rule.
@@ -1367,22 +1690,251 @@ class TestProcessingConfigEffectiveVisionTarget:
             assert overridden.effective_vision_model == "meta-llama/Llama-3-Vision"
 
     def test_effective_vision_model_short_circuits_on_explicit_model(self):
-        """An explicit vision_model must not resolve the provider at all."""
+        """A fully explicit pair must not consult settings resolvers at all."""
         # Arrange
         from renai.models.schemas import ProcessingConfig
 
-        config = ProcessingConfig(vision_model="gpt-4o")
-
-        with patch(
-            "renai.config.get_effective_vision_provider",
-            side_effect=AssertionError("provider must not be resolved"),
-        ) as mock_provider_resolve:
+        with (
+            patch(
+                "renai.config.get_effective_vision_provider",
+                side_effect=AssertionError("provider must not be resolved"),
+            ),
+            patch(
+                "renai.config.get_effective_vision_model",
+                side_effect=AssertionError("model must not be resolved"),
+            ),
+        ):
             # Act
-            result = config.effective_vision_model
+            config = ProcessingConfig(vision_provider="openai", vision_model="gpt-4o")
 
             # Assert
-            assert result == "gpt-4o"
-            mock_provider_resolve.assert_not_called()
+            assert config.effective_vision_provider == "openai"
+            assert config.effective_vision_model == "gpt-4o"
+
+    def test_effective_vision_target_is_frozen_at_construction(self):
+        """Later settings mutations cannot change an existing instance (#362).
+
+        Also pins that ``model_copy`` carries the frozen pair (the evaluate
+        normalization path copies configs) without re-resolving.
+        """
+        # Arrange
+        from renai.config import app_settings
+        from renai.models.schemas import ProcessingConfig
+
+        with (
+            patch.object(app_settings, "vision_provider", "openrouter"),
+            patch.object(app_settings, "vision_model", "openai/gpt-4-vision"),
+            patch.object(app_settings, "provider", "deepinfra"),
+        ):
+            config = ProcessingConfig()
+            assert config.effective_vision_provider == "openrouter"
+            assert config.effective_vision_model == "openai/gpt-4-vision"
+
+            # Act: settings change after construction
+            with (
+                patch.object(app_settings, "vision_provider", "anthropic"),
+                patch.object(app_settings, "vision_model", "claude-vision"),
+            ):
+                copied = config.model_copy(update={"mode": "evaluate"})
+
+                # Assert: frozen pair unchanged on the instance and its copy
+                assert config.effective_vision_provider == "openrouter"
+                assert config.effective_vision_model == "openai/gpt-4-vision"
+                assert copied.effective_vision_provider == "openrouter"
+                assert copied.effective_vision_model == "openai/gpt-4-vision"
+
+    def test_model_copy_with_vision_update_refreezes_pair(self):
+        """model_copy(update=vision_*) must not keep the stale frozen pair."""
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        config = ProcessingConfig(vision_provider="openai", vision_model="gpt-4o")
+
+        # Act
+        copied = config.model_copy(update={"vision_model": "gpt-4o-mini"})
+
+        # Assert
+        assert copied.effective_vision_provider == "openai"
+        assert copied.effective_vision_model == "gpt-4o-mini"
+        assert config.effective_vision_model == "gpt-4o"
+
+    def test_model_copy_with_effective_update_is_rejected(self):
+        """model_copy(update=effective_*) must not bypass the read-only guard."""
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        config = ProcessingConfig(vision_provider="openai", vision_model="gpt-4o")
+
+        # Act / Assert
+        for name in ("effective_vision_provider", "effective_vision_model"):
+            with pytest.raises(AttributeError, match="read-only"):
+                config.model_copy(update={name: "hacked"})
+
+    def test_vision_assignment_refreezes_and_effective_pair_is_readonly(self):
+        """Assigning vision_* re-freezes; assigning effective_* is rejected."""
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        config = ProcessingConfig(vision_provider="openai", vision_model="gpt-4o")
+
+        # Act / Assert: vision assignment re-freezes the pair
+        config.vision_model = "gpt-4o-mini"
+        assert config.effective_vision_model == "gpt-4o-mini"
+
+        # Act / Assert: the derived pair itself cannot be assigned
+        with pytest.raises(AttributeError, match="read-only"):
+            config.effective_vision_model = "hacked"
+
+    def test_vision_provider_assignment_refreezes_pair(self):
+        """Assigning vision_provider re-freezes symmetrically to vision_model (#373)."""
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        with patch(
+            "renai.config.get_effective_vision_model", return_value="llama-vision"
+        ) as mock_model_resolve:
+            config = ProcessingConfig(vision_provider="openai", vision_model=None)
+            mock_model_resolve.assert_called_once_with("openai")
+            mock_model_resolve.reset_mock()
+
+            # Act
+            config.vision_provider = "deepinfra"
+
+            # Assert
+            assert config.effective_vision_provider == "deepinfra"
+            assert config.effective_vision_model == "llama-vision"
+            mock_model_resolve.assert_called_once_with("deepinfra")
+
+            # Assert: the derived provider itself cannot be assigned either
+            with pytest.raises(AttributeError, match="read-only"):
+                config.effective_vision_provider = "hacked"
+
+    def test_vision_provider_assignment_keeps_explicit_model(self):
+        """An explicit vision_model survives a provider-only reassignment (#373).
+
+        Mirrors construction with a fully explicit pair: only the assigned
+        half changes, the explicit model is kept as-is.
+        """
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        config = ProcessingConfig(vision_provider="openai", vision_model="gpt-4o")
+
+        # Act
+        config.vision_provider = "deepinfra"
+
+        # Assert
+        assert config.effective_vision_provider == "deepinfra"
+        assert config.effective_vision_model == "gpt-4o"
+
+    def test_model_copy_with_vision_provider_update_refreezes_pair(self):
+        """model_copy(update=vision_provider) must not keep the stale frozen pair (#373)."""
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        with patch(
+            "renai.config.get_effective_vision_model", return_value="llama-vision"
+        ) as mock_model_resolve:
+            config = ProcessingConfig(vision_provider="openai", vision_model=None)
+            mock_model_resolve.reset_mock()
+
+            # Act
+            copied = config.model_copy(update={"vision_provider": "deepinfra"})
+
+            # Assert
+            assert copied.effective_vision_provider == "deepinfra"
+            assert copied.effective_vision_model == "llama-vision"
+            mock_model_resolve.assert_called_once_with("deepinfra")
+            assert config.effective_vision_provider == "openai"
+
+    def test_model_construct_freezes_effective_pair(self):
+        """model_construct bypasses validators but must still freeze the pair."""
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        # Act
+        config = ProcessingConfig.model_construct(vision_provider="openai", vision_model="gpt-4o")
+
+        # Assert
+        assert config.effective_vision_provider == "openai"
+        assert config.effective_vision_model == "gpt-4o"
+
+    def test_model_construct_with_single_effective_field_still_freezes_pair(self):
+        """Supplying only one derived field must not leave the other unresolved.
+
+        Normal construction overwrites any supplied ``effective_*`` values
+        with the pair resolved from the vision inputs/settings, so
+        ``model_construct`` freezes unconditionally too.
+        """
+        # Arrange
+        from renai.models.schemas import ProcessingConfig
+
+        with (
+            patch("renai.config.get_effective_vision_provider", return_value="deepinfra"),
+            patch("renai.config.get_effective_vision_model", return_value="llama-vision"),
+        ):
+            # Act
+            config = ProcessingConfig.model_construct(effective_vision_model="stale")
+
+            # Assert: both fields resolved, the supplied stale value overwritten
+            assert config.effective_vision_provider == "deepinfra"
+            assert config.effective_vision_model == "llama-vision"
+
+    def test_from_app_settings_provider_override_drops_stored_model(self):
+        """Provider-only override must not inherit the stored settings model.
+
+        The stored model belongs to the settings provider; inheriting it
+        under a different provider would build that provider's engine with
+        a foreign model id. The freeze must resolve the override
+        provider's own model (belonging rule through the production path).
+        """
+        # Arrange
+        from renai.config import app_settings, provider_settings
+        from renai.models.schemas import ProcessingConfig
+
+        with (
+            patch.object(app_settings, "vision_provider", "openrouter"),
+            patch.object(app_settings, "vision_model", "openai/gpt-4-vision"),
+            patch.object(app_settings, "provider", "deepinfra"),
+            patch.object(provider_settings, "deepinfra_model", "meta-llama/Llama-3-Vision"),
+        ):
+            # Act / Assert: no override inherits the stored pair
+            inherited = ProcessingConfig.from_app_settings()
+            assert inherited.effective_vision_provider == "openrouter"
+            assert inherited.effective_vision_model == "openai/gpt-4-vision"
+
+            # Act / Assert: provider-only override drops the foreign model
+            overridden = ProcessingConfig.from_app_settings(vision_provider="deepinfra")
+            assert overridden.effective_vision_provider == "deepinfra"
+            assert overridden.effective_vision_model == "meta-llama/Llama-3-Vision"
+
+            # Act / Assert: explicit model override still wins outright
+            explicit = ProcessingConfig.from_app_settings(
+                vision_provider="deepinfra", vision_model="custom-vlm"
+            )
+            assert explicit.effective_vision_model == "custom-vlm"
+
+    def test_dump_round_trip_reresolves_from_settings(self):
+        """model_dump excludes the pair, so validate re-resolves it (pinned).
+
+        The dump carries only the explicit inputs; a settings change
+        between dump and validate therefore changes the derived pair.
+        """
+        # Arrange
+        from renai.config import app_settings
+        from renai.models.schemas import ProcessingConfig
+
+        with patch.object(app_settings, "vision_provider", "openrouter"):
+            config = ProcessingConfig()
+            dumped = config.model_dump()
+            assert config.effective_vision_provider == "openrouter"
+
+            # Act
+            with patch.object(app_settings, "vision_provider", "deepinfra"):
+                restored = ProcessingConfig.model_validate(dumped)
+
+            # Assert
+            assert restored.effective_vision_provider == "deepinfra"
 
     def test_effective_vision_properties_are_not_serialized_fields(self):
         """The resolution stays derived state: it must never leak into model_dump."""

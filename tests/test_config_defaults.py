@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pydantic import ValidationError
 
-from renai.config.settings import AppSettings
+from renai.config.settings import AppSettings, ProviderConfig, ProviderSettings
 from renai.engines.llm import LLMCallPolicy
 from renai.engines.ocr import OCREngine
 from renai.extractors import EXTRACTOR_NAMES, EXTRACTOR_REGISTRY
@@ -63,6 +63,269 @@ class TestNewSettingsDefaults:
     def test_backoff_cap_must_be_positive(self):
         with pytest.raises(ValidationError):
             AppSettings(llm_backoff_max=0)
+
+    def test_provider_model_whitespace_is_unset(self):
+        """Whitespace-only provider/model values normalize at the settings layer (#378)."""
+        settings = AppSettings(
+            provider=" openai ",
+            model=" ",
+            vision_provider=" ",
+            vision_model="  ",
+        )
+        assert settings.provider == "openai"
+        assert settings.model is None
+        assert settings.vision_provider is None
+        assert settings.vision_model is None
+
+        padded = AppSettings(vision_provider=" openai ", vision_model=" gpt-4o ")
+        assert padded.vision_provider == "openai"
+        assert padded.vision_model == "gpt-4o"
+
+        # provider is non-nullable: blank stays "" to fail closed downstream
+        # as an unknown provider instead of silently defaulting elsewhere.
+        assert AppSettings(provider=" ").provider == ""
+
+    def test_provider_model_reject_non_string_values(self):
+        """Non-string provider/model values fail validation instead of coercing (#378)."""
+        with pytest.raises(ValidationError):
+            AppSettings(model=123)
+        with pytest.raises(ValidationError):
+            AppSettings(vision_provider=123)
+        with pytest.raises(ValidationError):
+            AppSettings(provider=None)
+
+    def test_provider_model_whitespace_from_env_is_unset(self, tmp_path, monkeypatch):
+        """Whitespace-only RENAI_* env values normalize like direct construction (#378)."""
+        toml_file = tmp_path / "settings.toml"
+        toml_file.write_text("", encoding="utf-8")
+        monkeypatch.setitem(AppSettings.model_config, "toml_file", (toml_file,))
+        monkeypatch.setenv("RENAI_PROVIDER", " ")
+        monkeypatch.setenv("RENAI_MODEL", " ")
+        monkeypatch.setenv("RENAI_VISION_PROVIDER", " ")
+        monkeypatch.setenv("RENAI_VISION_MODEL", "  ")
+
+        settings = AppSettings()
+
+        assert settings.provider == ""
+        assert settings.model is None
+        assert settings.vision_provider is None
+        assert settings.vision_model is None
+
+    def test_provider_config_whitespace_is_rejected(self):
+        """Blank ProviderConfig base_url/default_model fail at load (#381)."""
+        with pytest.raises(ValidationError):
+            ProviderConfig(base_url=" ", default_model="gpt-4")
+        with pytest.raises(ValidationError):
+            ProviderConfig(base_url="https://api.example.com/v1", default_model="  ")
+        with pytest.raises(ValidationError):
+            ProviderConfig(base_url=123, default_model="gpt-4")
+        with pytest.raises(ValidationError):
+            ProviderConfig(base_url="https://api.example.com/v1", default_model=None)
+
+        padded = ProviderConfig(base_url=" https://api.example.com/v1 ", default_model=" gpt-4 ")
+        assert padded.base_url == "https://api.example.com/v1"
+        assert padded.default_model == "gpt-4"
+
+    def test_provider_settings_model_whitespace_is_unset(self):
+        """ProviderSettings *_model whitespace normalizes like AppSettings (#381)."""
+        settings = ProviderSettings(
+            deepinfra_model=" ",
+            openrouter_model="  ",
+            openai_model=" ",
+            custom_model=" ",
+            custom_api_base_url=" ",
+        )
+        assert settings.deepinfra_model is None
+        assert settings.openrouter_model is None
+        assert settings.openai_model is None
+        # Non-nullable custom fields: blank stays "" (the accepted unset
+        # value), never a load-aborting validation error.
+        assert settings.custom_model == ""
+        assert settings.custom_api_base_url == ""
+
+        padded = ProviderSettings(
+            deepinfra_model=" dm ",
+            custom_model=" cm ",
+            custom_api_base_url=" http://localhost:9000/v1 ",
+        )
+        assert padded.deepinfra_model == "dm"
+        assert padded.custom_model == "cm"
+        assert padded.custom_api_base_url == "http://localhost:9000/v1"
+
+    def test_provider_settings_reject_non_string_models(self):
+        """Non-string ProviderSettings model values fail validation (#381)."""
+        with pytest.raises(ValidationError):
+            ProviderSettings(deepinfra_model=123)
+        with pytest.raises(ValidationError):
+            ProviderSettings(custom_model=None)
+
+    def test_provider_settings_whitespace_from_env_is_unset(self, tmp_path, monkeypatch):
+        """Whitespace-only bare env values normalize like direct construction (#381)."""
+        secrets_file = tmp_path / "secrets.toml"
+        secrets_file.write_text("", encoding="utf-8")
+        monkeypatch.setenv("DEEPINFRA_MODEL", " ")
+        monkeypatch.setenv("OPENROUTER_MODEL", " ")
+        monkeypatch.setenv("OPENAI_MODEL", "  ")
+        monkeypatch.setenv("CUSTOM_MODEL", " ")
+        monkeypatch.setenv("CUSTOM_API_BASE_URL", " ")
+
+        with patch("renai.config.constants.SECRETS_FILE", secrets_file):
+            settings = ProviderSettings()
+
+        assert settings.deepinfra_model is None
+        assert settings.openrouter_model is None
+        assert settings.openai_model is None
+        assert settings.custom_model == ""
+        assert settings.custom_api_base_url == ""
+
+    def test_provider_config_api_key_whitespace_is_unset(self):
+        """Blank ProviderConfig api_key counts as unset, padded is stripped (#385)."""
+        blank = ProviderConfig(
+            base_url="https://api.example.com/v1", api_key=" ", default_model="gpt-4"
+        )
+        assert blank.api_key is None
+
+        padded = ProviderConfig(
+            base_url="https://api.example.com/v1", api_key=" sk-real ", default_model="gpt-4"
+        )
+        assert padded.api_key == "sk-real"
+
+        with pytest.raises(ValidationError):
+            ProviderConfig(
+                base_url="https://api.example.com/v1", api_key=123, default_model="gpt-4"
+            )
+
+    def test_provider_settings_api_key_whitespace_is_unset(self):
+        """ProviderSettings *_api_key whitespace normalizes like *_model (#385)."""
+        settings = ProviderSettings(
+            deepinfra_api_key=" ",
+            openrouter_api_key="  ",
+            openai_api_key=" ",
+            custom_api_key=" not-required ",
+        )
+        assert settings.deepinfra_api_key is None
+        assert settings.openrouter_api_key is None
+        assert settings.openai_api_key is None
+        # Non-nullable custom key: strip only, so a padded sentinel becomes
+        # the sentinel itself and blank stays "" (unset at the accessor seam).
+        assert settings.custom_api_key == "not-required"
+        assert ProviderSettings(custom_api_key=" ").custom_api_key == ""
+
+        padded = ProviderSettings(openai_api_key=" sk-real ", custom_api_key=" real-key ")
+        assert padded.openai_api_key == "sk-real"
+        assert padded.custom_api_key == "real-key"
+
+        with pytest.raises(ValidationError):
+            ProviderSettings(openai_api_key=123)
+        with pytest.raises(ValidationError):
+            ProviderSettings(custom_api_key=None)
+
+    def test_provider_settings_api_key_whitespace_from_env_is_unset(self, tmp_path, monkeypatch):
+        """Whitespace-only bare env key values normalize like direct construction (#385)."""
+        secrets_file = tmp_path / "secrets.toml"
+        secrets_file.write_text("", encoding="utf-8")
+        monkeypatch.setenv("DEEPINFRA_API_KEY", " sk-from-env ")
+        monkeypatch.setenv("OPENROUTER_API_KEY", " ")
+        monkeypatch.setenv("OPENAI_API_KEY", " ")
+        monkeypatch.setenv("CUSTOM_API_KEY", " not-required ")
+
+        with patch("renai.config.constants.SECRETS_FILE", secrets_file):
+            settings = ProviderSettings()
+
+        assert settings.deepinfra_api_key == "sk-from-env"
+        assert settings.openrouter_api_key is None
+        assert settings.openai_api_key is None
+        assert settings.custom_api_key == "not-required"
+
+    def test_provider_settings_api_key_whitespace_from_secrets_file(self, tmp_path, monkeypatch):
+        """Whitespace-only secrets.toml key values normalize like direct construction (#385)."""
+        secrets_file = tmp_path / "secrets.toml"
+        secrets_file.write_text(
+            'openai_api_key = " sk-from-file "\n'
+            'deepinfra_api_key = " "\n'
+            'custom_api_key = " not-required "\n',
+            encoding="utf-8",
+        )
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        monkeypatch.delenv("DEEPINFRA_API_KEY", raising=False)
+        monkeypatch.delenv("CUSTOM_API_KEY", raising=False)
+
+        with patch("renai.config.constants.SECRETS_FILE", secrets_file):
+            settings = ProviderSettings()
+
+        assert settings.openai_api_key == "sk-from-file"
+        assert settings.deepinfra_api_key is None
+        assert settings.custom_api_key == "not-required"
+
+    def test_strip_validators_treat_bytes_like_str(self):
+        """Bytes/bytearray inputs strip like str at load, blank semantics included (#388)."""
+        # Required fields: padded bytes strip, blank bytes fail min_length.
+        padded = ProviderConfig(
+            base_url=b" https://api.example.com/v1 ", default_model=b" gpt-4 ", api_key=b" sk "
+        )
+        assert padded.base_url == "https://api.example.com/v1"
+        assert padded.default_model == "gpt-4"
+        assert padded.api_key == "sk"
+        with pytest.raises(ValidationError):
+            ProviderConfig(base_url=b" ", default_model="gpt-4")
+        with pytest.raises(ValidationError):
+            ProviderConfig(base_url="https://api.example.com/v1", default_model=b"  ")
+        # bytearray follows the same policy pydantic applies to bytes.
+        assert (
+            ProviderConfig(
+                base_url="https://api.example.com/v1",
+                default_model="gpt-4",
+                api_key=bytearray(b" sk "),
+            ).api_key
+            == "sk"
+        )
+
+        # Nullable fields: blank bytes count as unset (None).
+        assert (
+            ProviderConfig(
+                base_url="https://api.example.com/v1", default_model="gpt-4", api_key=b" "
+            ).api_key
+            is None
+        )
+        app = AppSettings(provider=b" openai ", model=b" ", vision_model=b" gpt-4o ")
+        assert app.provider == "openai"
+        assert app.model is None
+        assert app.vision_model == "gpt-4o"
+        # Non-nullable provider: blank bytes stay "" to fail closed.
+        assert AppSettings(provider=b" ").provider == ""
+
+        prov = ProviderSettings(
+            deepinfra_model=b" ",
+            openai_model=b" om ",
+            custom_model=b" ",
+            custom_api_base_url=b" http://localhost:9000/v1 ",
+            custom_api_key=b" not-required ",
+            openai_api_key=b" sk-real ",
+            deepinfra_api_key=b" ",
+        )
+        assert prov.deepinfra_model is None
+        assert prov.openai_model == "om"
+        assert prov.custom_model == ""
+        assert prov.custom_api_base_url == "http://localhost:9000/v1"
+        assert prov.custom_api_key == "not-required"
+        assert prov.openai_api_key == "sk-real"
+        assert prov.deepinfra_api_key is None
+        assert ProviderSettings(custom_api_key=b" ").custom_api_key == ""
+
+    def test_strip_validators_reject_invalid_utf8_bytes(self):
+        """Invalid UTF-8 bytes fail as ValidationError, not a raw decode crash (#388)."""
+        with pytest.raises(ValidationError):
+            ProviderConfig(base_url=b"\xff", default_model="gpt-4")
+        with pytest.raises(ValidationError):
+            ProviderConfig(
+                base_url="https://api.example.com/v1", default_model="gpt-4", api_key=b"\xff"
+            )
+        with pytest.raises(ValidationError):
+            AppSettings(model=b"\xff")
+        with pytest.raises(ValidationError):
+            ProviderSettings(openai_api_key=b"\xff")
+        with pytest.raises(ValidationError):
+            ProviderSettings(custom_api_key=b"\xff")
 
 
 def test_env_overrides_toml_precedence(tmp_path, monkeypatch):
@@ -368,17 +631,36 @@ class TestProviderTableMerge:
 class TestApiKeyPrecedence:
     """Environment > secrets.toml > providers table, with a multi-source warning."""
 
-    def _patched_settings(self, table_key, secret_key, monkeypatch):
+    def _patched_settings(self, table_key, secret_key, monkeypatch, provider="openai"):
         from renai.config.settings import ProviderConfig, ProviderSettings
 
         app = AppSettings.model_construct(
             providers={
-                "openai": ProviderConfig(
+                provider: ProviderConfig(
                     base_url="https://api.openai.com/v1", api_key=table_key, default_model="m"
                 )
             }
         )
-        prov = ProviderSettings.model_construct(openai_api_key=secret_key)
+        prov = ProviderSettings.model_construct(**{f"{provider}_api_key": secret_key})
+        monkeypatch.setattr("renai.config.providers._settings_ref", (app, prov))
+        monkeypatch.setattr("renai.config.providers._KEY_PRECEDENCE_WARNED", set())
+
+    def _patched_settings_raw(self, table_key, secret_key, monkeypatch, provider="openai"):
+        """Like _patched_settings but bypasses validators via model_construct (#385).
+
+        Runtime stripping in get_api_key must still normalize values that
+        never went through pydantic validation.
+        """
+        from renai.config.settings import ProviderConfig, ProviderSettings
+
+        app = AppSettings.model_construct(
+            providers={
+                provider: ProviderConfig.model_construct(
+                    base_url="https://api.openai.com/v1", api_key=table_key, default_model="m"
+                )
+            }
+        )
+        prov = ProviderSettings.model_construct(**{f"{provider}_api_key": secret_key})
         monkeypatch.setattr("renai.config.providers._settings_ref", (app, prov))
         monkeypatch.setattr("renai.config.providers._KEY_PRECEDENCE_WARNED", set())
 
@@ -420,6 +702,120 @@ class TestApiKeyPrecedence:
 
         warnings = [r for r in caplog.records if "multiple places" in r.message]
         assert len(warnings) == 1
+
+    def test_padded_env_key_is_stripped(self, monkeypatch):
+        monkeypatch.setenv("OPENAI_API_KEY", " key-from-env ")
+        self._patched_settings("key-from-table", "key-from-secrets", monkeypatch)
+
+        from renai.config.providers import get_api_key
+
+        assert get_api_key("openai") == "key-from-env"
+
+    def test_blank_env_key_falls_through_without_warning(self, monkeypatch, caplog):
+        """A whitespace-only env key counts as unset (#385): no shadowing, no warning."""
+        import logging
+
+        monkeypatch.setenv("OPENAI_API_KEY", " ")
+        self._patched_settings(None, "key-from-secrets", monkeypatch)
+
+        from renai.config.providers import get_api_key
+
+        with caplog.at_level(logging.WARNING, logger="renai.config.providers"):
+            assert get_api_key("openai") == "key-from-secrets"
+
+        assert not [r for r in caplog.records if "multiple places" in r.message]
+
+    def test_blank_env_key_not_listed_in_multi_source_warning(self, monkeypatch, caplog):
+        """A blank env key is not listed as a configured source in the warning (#385)."""
+        import logging
+
+        monkeypatch.setenv("OPENAI_API_KEY", " ")
+        self._patched_settings_raw("key-from-table", "key-from-secrets", monkeypatch)
+
+        from renai.config.providers import get_api_key
+
+        with caplog.at_level(logging.WARNING, logger="renai.config.providers"):
+            assert get_api_key("openai") == "key-from-secrets"
+
+        warnings = [r for r in caplog.records if "multiple places" in r.message]
+        assert len(warnings) == 1
+        assert "(secrets.toml, settings.toml providers table)" in warnings[0].message
+
+    def test_blank_secret_key_falls_through_to_table(self, monkeypatch):
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        self._patched_settings_raw("key-from-table", " ", monkeypatch)
+
+        from renai.config.providers import get_api_key
+
+        assert get_api_key("openai") == "key-from-table"
+
+    def test_padded_secret_key_is_stripped(self, monkeypatch):
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        self._patched_settings_raw("key-from-table", " key-from-secrets ", monkeypatch)
+
+        from renai.config.providers import get_api_key
+
+        assert get_api_key("openai") == "key-from-secrets"
+
+    def test_blank_table_key_is_unset(self, monkeypatch):
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        self._patched_settings_raw(" ", None, monkeypatch)
+
+        from renai.config.providers import get_api_key
+
+        assert get_api_key("openai") is None
+
+    def test_padded_table_key_is_stripped(self, monkeypatch):
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        self._patched_settings_raw(" key-from-table ", None, monkeypatch)
+
+        from renai.config.providers import get_api_key
+
+        assert get_api_key("openai") == "key-from-table"
+
+    def test_non_string_secret_and_table_keys_count_as_unset(self, monkeypatch):
+        """Validator-bypassing non-string keys must not raise or leak through (#385)."""
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        self._patched_settings_raw(456, 123, monkeypatch)
+
+        from renai.config.providers import get_api_key
+
+        assert get_api_key("openai") is None
+
+    def test_padded_custom_sentinel_secret_is_recognized(self, monkeypatch):
+        """A padded sentinel in secrets must not shadow a real table key (#385)."""
+        monkeypatch.delenv("CUSTOM_API_KEY", raising=False)
+        self._patched_settings_raw("key-from-table", " not-required ", monkeypatch, "custom")
+
+        from renai.config.providers import get_api_key
+
+        assert get_api_key("custom") == "key-from-table"
+
+    def test_blank_custom_secret_falls_back_to_sentinel(self, monkeypatch):
+        monkeypatch.delenv("CUSTOM_API_KEY", raising=False)
+        self._patched_settings_raw(None, " ", monkeypatch, "custom")
+
+        from renai.config.providers import get_api_key
+
+        assert get_api_key("custom") == "not-required"
+
+    def test_extra_field_secret_key_is_stripped(self, monkeypatch):
+        """Catalog-provider extras have no validator; the accessor strips (#385)."""
+        from renai.config.settings import ProviderSettings
+
+        monkeypatch.delenv("GROQ_API_KEY", raising=False)
+        app = AppSettings.model_construct(providers={})
+        prov = ProviderSettings(groq_api_key=" groq-key ")
+        monkeypatch.setattr("renai.config.providers._settings_ref", (app, prov))
+        monkeypatch.setattr("renai.config.providers._KEY_PRECEDENCE_WARNED", set())
+
+        from renai.config.providers import get_api_key
+
+        assert get_api_key("groq") == "groq-key"
+
+        prov_blank = ProviderSettings(groq_api_key=" ")
+        monkeypatch.setattr("renai.config.providers._settings_ref", (app, prov_blank))
+        assert get_api_key("groq") is None
 
 
 class TestEffectiveVisionModel:

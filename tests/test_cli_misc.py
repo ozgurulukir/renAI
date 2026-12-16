@@ -133,6 +133,23 @@ def test_evaluate_command():
             assert mock_pipeline.call_count == 1
 
 
+def test_evaluate_strips_provider_whitespace():
+    """Padded --provider is stripped; blank means all providers (#381)."""
+    from renai.cli import app
+
+    with patch("renai.cli.run_evaluation_pipeline") as mock_pipeline:
+        with patch("renai.cli.Path.is_dir", return_value=True):
+            result = runner.invoke(app, ["evaluate", ".", "--provider", " openai "])
+            assert result.exit_code == 0
+            assert mock_pipeline.call_args[1]["provider_filter"] == "openai"
+
+    with patch("renai.cli.run_evaluation_pipeline") as mock_pipeline:
+        with patch("renai.cli.Path.is_dir", return_value=True):
+            result = runner.invoke(app, ["evaluate", ".", "--provider", " "])
+            assert result.exit_code == 0
+            assert mock_pipeline.call_args[1]["provider_filter"] is None
+
+
 def test_evaluate_command_invalid_dir():
     """Test evaluate command with invalid directory."""
     from renai.cli import app
@@ -153,11 +170,12 @@ def test_evaluate_exits_1_on_configuration_error():
             assert result.exit_code == 1
 
 
-def test_evaluate_exits_0_on_keyboard_interrupt():
-    """Ctrl-C during evaluate must be a clean exit 0, not an error."""
+def test_evaluate_exits_130_on_keyboard_interrupt():
+    """Ctrl-C during evaluate must fail with 130, matching process mode and
+    the repo-wide 'cancelled is a failure' convention (issue #257)."""
     from renai.cli import app
 
     with patch("renai.cli.run_evaluation_pipeline", side_effect=KeyboardInterrupt):
         with patch("renai.cli.Path.is_dir", return_value=True):
             result = runner.invoke(app, ["evaluate", "."])
-            assert result.exit_code == 0
+            assert result.exit_code == 130

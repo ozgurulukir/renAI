@@ -184,12 +184,12 @@ Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for branch,
 uv run pytest tests/ -v --cov=src/renai --cov-report=term-missing
 
 # Lint, format check, and type check (matching CI)
-uv run ruff check src/ tests/
-uv run ruff format --check src/ tests/
+uv run ruff check src/ tests/ scripts/
+uv run ruff format --check src/ tests/ scripts/
 uv run pyright src/renai
 
-# Markdown lint
-rumdl check .
+# Markdown lint (pinned version, matching CI)
+uvx rumdl@0.2.14 check .
 ```
 
 ---

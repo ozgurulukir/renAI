@@ -99,7 +99,7 @@ class VisualProcessor:
                 )
             page_images = [page.encoded for page in rendered.values() if page.encoded is not None]
 
-            if not page_images or not self.llm_engine:
+            if not page_images or self.llm_engine is None:
                 return None
 
             # Pass all extracted page images together for a consolidated vision analysis
@@ -129,7 +129,7 @@ class VisualProcessor:
                 )
                 return None
             image_bytes = await asyncio.to_thread(file_path.read_bytes)
-            if not self.llm_engine:
+            if self.llm_engine is None:
                 return None
 
             metadata = await self.llm_engine.get_image_metadata(

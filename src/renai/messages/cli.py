@@ -21,13 +21,13 @@ class Warn:
     BADGE_VISION = "[bold red]⚠️  VISION MODEL[/bold red]"
 
     @staticmethod
-    def desc_vision(model: str) -> str:
+    def desc_vision_unverified(model: str) -> str:
         from rich.markup import escape
 
         return (
-            f"Model [bold yellow]'{escape(model)}'[/bold yellow] "
-            "might not support vision inputs on models.dev.\n"
-            "  Running in vision fallback mode or renaming images may fail."
+            f"Vision support for [bold yellow]'{escape(model)}'[/bold yellow] "
+            "could not be verified (models.dev catalog unavailable).\n"
+            "  Vision fallback mode or image renaming may fail; check the model manually."
         )
 
 
@@ -84,6 +84,10 @@ class Error:
         "Vision model is not configured. Image processing or vision fallback\n"
         "requires a vision model."
     )
+    VISION_REASON_PROVIDER_NOT_CONFIGURED = (
+        "Vision model '{}' is configured but no vision provider is set. "
+        "Image processing or vision fallback requires a vision provider."
+    )
     VISION_REASON_NOT_SUPPORTED = "Selected vision model '{}' does not support vision modalities."
     FALLBACK_NONE_REJECTED = (
         "[bold red]Error:[/bold red] '--fallback-mode none' is not a selectable option.\n"
@@ -93,11 +97,6 @@ class Error:
 
 
 class Help:
-    PROCESS = "Process files in a directory."
-    EVALUATE = "Evaluate multiple models and providers."
-    LIST_PROVIDERS = "List available LLM providers."
-    CLEAR_CACHE = "Clear the cache directory."
-    INIT = "Initialize renAI setup wizard."
     DIRECTORY = "Directory to process"
     MODE = (
         "Action: 'rename' (renames files), 'organize' (moves to category), "
