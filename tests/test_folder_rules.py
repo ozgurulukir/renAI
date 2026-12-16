@@ -601,7 +601,13 @@ class TestPipelineFolderRules:
                     CacheSource(
                         is_vision_doc=False,
                         rule_signature=rule_cache_signature(rule, mode="doc"),
-                        version_fingerprint=metadata_version_fingerprint(),
+                        # Text-produced rows must carry the composed fingerprint
+                        # (app/prompts/schemas + ':' + extractor settings) to be
+                        # served to requests built with a text fingerprint.
+                        version_fingerprint=(
+                            f"{metadata_version_fingerprint()}:"
+                            f"{processor.text_extractor.settings_fingerprint()}"
+                        ),
                     ),
                 ),
             ),

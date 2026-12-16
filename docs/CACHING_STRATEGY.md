@@ -101,11 +101,11 @@ Current rows are keyed by file and mode only. The engine that actually produced 
 - `_prod_provider` / `_prod_model`: producing engine identity, validated on read.
 - `_is_vision_doc`: whether the record came from the vision path, so cached runs replay the same filename template cold and warm.
 - `_rule_sig`: the category-universe signature the record was extracted under — a folder rule's signature, or (since #247) the signature of the effective **global** category list (`config.folder_rules.global_categories_signature`).
-- `_version_fp`: a version fingerprint over the application version, the `prompts/*.txt` templates and the Pydantic `model_json_schema()` of `BookMetadata`/`ImageMetadata` (`cache.manager.metadata_version_fingerprint`).
+- `_version_fp`: a version fingerprint over the application version, the `prompts/*.txt` templates and the Pydantic `model_json_schema()` of `BookMetadata`/`ImageMetadata` (`cache.manager.metadata_version_fingerprint`). Text-produced rows (records that came from the extraction path, `_is_vision_doc=False`) store this composed with the extractor's settings fingerprint — the same one the text cache keys on — because their metadata was derived from text the knobs control. Vision/image rows consume pixels only and store the bare fingerprint.
 
-On read, a row is a hit only when its producing identity matches the engine that would produce the record for this request, **and** its rule signature matches the effective one for the request (rule override or signed global list), **and** its version fingerprint matches the current one. A mismatch logs the reason and re-extracts under the same key, overwriting the row.
+On read, a row is a hit only when its producing identity matches the engine that would produce the record for this request, **and** its rule signature matches the effective one for the request (rule override or signed global list), **and** its version fingerprint matches the current one — where "current" includes the request's settings fingerprint for text-produced rows. A mismatch logs the reason and re-extracts under the same key, overwriting the row.
 
-This identity-free key is what lets a text-produced record for a PDF survive a vision-model change under `--fallback vision`, while a change to the text model that produced it correctly invalidates it.
+This identity-free key is what lets a text-produced record for a PDF survive a vision-model change under `--fallback vision`, while a change to the text model that produced it correctly invalidates it. Because rows are a single slot per file and namespace, changing a text knob overwrites the previous metadata row; the next run under the old knobs re-extracts once.
 
 ### Legacy Rows
 
@@ -122,7 +122,7 @@ Cache entries are automatically invalidated when:
 | Cache Type     | Invalidated When                                                                                                                                                       |
 | :------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Text Cache     | File content changes, fallback mode changes, or any text-affecting setting changes (text length, extraction mode, head ratio, page limit, extractor, OCR language/DPI/PSM, quarantine flags `skip_scan_files`/`move_scan_failures`)                                                                                          |
-| Metadata Cache | File content changes, producing-engine identity changes, category-universe signature changes (folder rule **or global list**), version fingerprint changes (prompts, schemas, app version), namespace changes (`doc`/`img` or `_vision`), or `--update-metadata` is set      |
+| Metadata Cache | File content changes, producing-engine identity changes, category-universe signature changes (folder rule **or global list**), version fingerprint changes (prompts, schemas, app version), text-affecting setting changes for text-produced rows (same settings fingerprint as the text cache), namespace changes (`doc`/`img` or `_vision`), or `--update-metadata` is set      |
 
 For legacy rows without a producing-identity marker, a requested provider/model change still invalidates the record. Current rows are overwritten in place rather than accumulating one entry per provider/model pair.
 
@@ -380,7 +380,8 @@ renai cache
 | 2026-12-02 | **#324**: Documented the `text_cache_fingerprint_inputs()` requirement for custom OCR engines; added an end-to-end test proving OCR knobs reach the text-cache key |
 | 2026-12-02 | **#310**: Cache operations now live on a deep `Cache(cache_root)` object; the module-level functions delegate to it |
 | 2026-12-04 | **#334**: Evaluation-log batches are appended as a single payload write per flush; the concurrency contract is documented above |
+| 2026-12-17 | Text-produced metadata rows compose the extractor's settings fingerprint into `_version_fp`, so text-setting changes re-extract metadata instead of serving rows derived from the old text (one-time miss on upgrade) |
 
 ## Status
 
-Last updated: 2026-12-04
+Last updated: 2026-12-17
