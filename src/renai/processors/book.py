@@ -17,7 +17,12 @@ from ..engines.ocr import OCREngine
 from ..exceptions import ConfigurationError
 from ..file_ops.organizer import FileOrganizer
 from ..models import ProcessingResult
-from ..models.schemas import BookMetadata, ImageMetadata, ProcessingConfig
+from ..models.schemas import (
+    EVALUATE_FORCED_FLAGS,
+    BookMetadata,
+    ImageMetadata,
+    ProcessingConfig,
+)
 from ..utils import get_file_hash
 from .text_extractor import SUPPORTED_EXTENSIONS, FallbackMode, TextExtractor
 from .visual import VisualProcessor
@@ -178,10 +183,11 @@ class BookProcessor:
         """
         if config.mode != "evaluate":
             return config
-        updates: dict = {
-            "move_scan_failures": False,
-            "skip_ocr_checks": False,
-        }
+        # The quarantine knobs come from the shared "#245" constant; the
+        # fallback policy here intentionally differs from the pipeline's
+        # (only MOVE is remapped; VISION passes through for direct library
+        # use — see EVALUATE_FORCED_FLAGS).
+        updates: dict = dict(EVALUATE_FORCED_FLAGS)
         if config.fallback_mode == FallbackMode.MOVE_TO_FOLDER:
             updates["fallback_mode"] = FallbackMode.OCR
         return config.model_copy(update=updates)

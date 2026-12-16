@@ -42,7 +42,7 @@ from renai.file_ops.operations import undo_run_scope
 from renai.logging_config import paused_console_logging
 from renai.messages import orchestrator as orch_msg
 from renai.models import ProcessingResult
-from renai.models.schemas import FallbackMode, ProcessingConfig
+from renai.models.schemas import EVALUATE_FORCED_FLAGS, FallbackMode, ProcessingConfig
 from renai.processors.benchmark import run_benchmark_mode
 from renai.processors.book import BookProcessor
 from renai.processors.evaluation_log import EvaluationLog
@@ -552,10 +552,13 @@ async def run_evaluation_pipeline(
                     fallback_mode=FallbackMode.OCR,
                     # Evaluate must never quarantine or relocate files, regardless
                     # of settings: from_app_settings derives skip_ocr_checks from
-                    # skip_needs_ocr, so both quarantine knobs are forced off here
-                    # (BookProcessor re-enforces the same invariants, issue #245).
-                    move_scan_failures=False,
-                    skip_ocr_checks=False,
+                    # skip_needs_ocr, so the shared quarantine knobs are forced
+                    # off here and re-enforced by BookProcessor's constructor
+                    # (issue #245). fallback_mode is NOT shared with the
+                    # constructor: this pipeline forces OCR unconditionally,
+                    # while BookProcessor only remaps MOVE and passes VISION
+                    # through — see EVALUATE_FORCED_FLAGS.
+                    **EVALUATE_FORCED_FLAGS,
                 ),
             )
         except ConfigurationError as exc:

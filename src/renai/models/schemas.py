@@ -1,7 +1,8 @@
 import re
 from collections.abc import Mapping
 from enum import StrEnum
-from typing import Any, Literal
+from types import MappingProxyType
+from typing import Any, Final, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -16,6 +17,21 @@ class FallbackMode(StrEnum):
     OCR = "ocr"  # Fallback to OCR engine
     MOVE_TO_FOLDER = "move"  # Move to Needs_Scan folder
     VISION = "vision"  # Fallback to vision model (handled by BookProcessor)
+
+
+# The "#245 evaluate never relocates" knob pair, shared verbatim by its two
+# enforcers: BookProcessor._normalize_evaluate_config (constructor guard, so
+# direct library use cannot relocate either) and run_evaluation_pipeline's
+# explicit config construction. fallback_mode is deliberately NOT part of the
+# shared constant: the pipeline forces OCR unconditionally (overriding the
+# settings default) while the constructor only remaps MOVE and passes VISION
+# through — merging the policies would break their pinned behaviors.
+EVALUATE_FORCED_FLAGS: Final[Mapping[str, bool]] = MappingProxyType(
+    {
+        "move_scan_failures": False,
+        "skip_ocr_checks": False,
+    }
+)
 
 
 class ProcessingConfig(BaseModel):
