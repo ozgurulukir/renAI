@@ -165,7 +165,10 @@ class TextCacheKey(NamedTuple):
     - ``settings_fingerprint``: digest of the extraction settings that change
       the produced text (target length, extraction mode, head ratio, page
       limit, extractor backend, sufficiency threshold, plain-text read cap,
-      OCR language/DPI/PSM). See :func:`text_settings_fingerprint`.
+      OCR language/DPI/PSM, and the quarantine flags ``skip_scan_files`` /
+      ``move_scan_failures``, which decide whether insufficient text is
+      quarantined instead of OCR'd/returned). See
+      :func:`text_settings_fingerprint`.
 
     The ``v2`` marker makes rows written by earlier versions (keyed
     ``{hash}.txt`` / ``{hash}_ocr_mutool.txt``) natural misses that are simply
@@ -195,6 +198,8 @@ def text_settings_fingerprint(
     ocr_tail_pages: int = 0,
     subprocess_timeout: int = 0,
     mutool_path: str = "",
+    skip_scan_files: bool = False,
+    move_scan_failures: bool = False,
 ) -> str:
     """Stable fingerprint of the settings that change extracted text (#246).
 
@@ -207,6 +212,13 @@ def text_settings_fingerprint(
     ``max_text_read_size`` caps plain-text reads (changing it truncates the
     produced text). Both are required so callers cannot fall back on a
     duplicated default that drifts from ``AppSettings``.
+
+    ``skip_scan_files`` / ``move_scan_failures`` (#360) likewise decide
+    whether insufficient text is quarantined (returning ``""`` and recording
+    the file in a quarantine folder) instead of OCR'd or returned, so a row
+    written without them must not be served to a run that would quarantine.
+    They default to ``False`` for backward-compatible call sites; the
+    production caller passes the live flags.
     """
     payload = json.dumps(
         [
@@ -226,6 +238,8 @@ def text_settings_fingerprint(
             int(ocr_tail_pages),
             int(subprocess_timeout),
             str(mutool_path or ""),
+            bool(skip_scan_files),
+            bool(move_scan_failures),
         ],
         sort_keys=True,
     )

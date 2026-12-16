@@ -51,7 +51,7 @@ class BookProcessor:
         self.ocr_engine = ocr_engine
         self.config = self._normalize_evaluate_config(config)
         self.llm_engine = llm_engine
-        self.vision_llm_engine = vision_llm_engine or llm_engine
+        self.vision_llm_engine = vision_llm_engine if vision_llm_engine is not None else llm_engine
         self.target_length = config.text_length
         self.extractor_name = config.extractor
         # Resolved once at construction so the extractor never reads the
@@ -96,26 +96,80 @@ class BookProcessor:
     @property
     def provider(self) -> str:
         """Text engine's provider, read live from the engine (no snapshot)."""
-        return getattr(self.llm_engine, "provider", "") if self.llm_engine else ""
+        return getattr(self.llm_engine, "provider", "") if self.llm_engine is not None else ""
 
     @property
     def model(self) -> str:
         """Text engine's model, read live from the engine (no snapshot)."""
-        return getattr(self.llm_engine, "model_name", "") if self.llm_engine else ""
+        return getattr(self.llm_engine, "model_name", "") if self.llm_engine is not None else ""
+
+    @property
+    def _active_vision_engine(self) -> LLMEngine | None:
+        """The engine that actually runs vision: ``visual_processor.llm_engine``.
+
+        Single reference behind vision identity and availability (#361).
+        Tolerates minimal test doubles that carry no visual processor at
+        all. Attached-ness is an ``is not None`` check, never truthiness,
+        so a falsy-but-attached engine still counts as attached.
+        """
+        visual_processor = getattr(self, "visual_processor", None)
+        if visual_processor is None:
+            return None
+        return getattr(visual_processor, "llm_engine", None)
+
+    @property
+    def vision_llm_engine(self) -> LLMEngine | None:
+        """The vision engine: delegates to the visual processor once it exists.
+
+        Before the visual processor is built (during ``__init__``) this
+        reads the construction-time snapshot; afterwards it reads
+        ``visual_processor.llm_engine`` live, and assignment writes through
+        to the visual processor — so reassigning ``vision_llm_engine``
+        moves execution, identity, and availability together (#361).
+        """
+        visual_processor = getattr(self, "visual_processor", None)
+        if visual_processor is not None:
+            return getattr(visual_processor, "llm_engine", None)
+        return getattr(self, "_vision_llm_engine_snapshot", None)
+
+    @vision_llm_engine.setter
+    def vision_llm_engine(self, value: LLMEngine | None) -> None:
+        self._vision_llm_engine_snapshot = value
+        visual_processor = getattr(self, "visual_processor", None)
+        if visual_processor is not None:
+            visual_processor.llm_engine = value
 
     @property
     def vision_provider(self) -> str:
-        """Vision engine's provider; falls back to the text engine's identity."""
-        if self.vision_llm_engine:
-            return getattr(self.vision_llm_engine, "provider", self.provider)
-        return self.provider
+        """Active vision engine's provider; empty when no vision engine is attached.
+
+        The text-engine fallback happens once at construction (the visual
+        processor is built with the text engine when no dedicated vision
+        engine is configured), not here: reporting the text identity while
+        vision is detached would mislabel cache provenance and eval logs.
+        Non-string identity attributes (partial test doubles) fall back to
+        the text identity instead of leaking into cache keys.
+        """
+        engine = self._active_vision_engine
+        if engine is not None:
+            value = getattr(engine, "provider", None)
+            if isinstance(value, str):
+                return value
+            text_provider = self.provider
+            return text_provider if isinstance(text_provider, str) else ""
+        return ""
 
     @property
     def vision_model(self) -> str:
-        """Vision engine's model; falls back to the text engine's identity."""
-        if self.vision_llm_engine:
-            return getattr(self.vision_llm_engine, "model_name", self.model)
-        return self.model
+        """Active vision engine's model; empty when no vision engine is attached."""
+        engine = self._active_vision_engine
+        if engine is not None:
+            value = getattr(engine, "model_name", None)
+            if isinstance(value, str):
+                return value
+            text_model = self.model
+            return text_model if isinstance(text_model, str) else ""
+        return ""
 
     @staticmethod
     def _normalize_evaluate_config(config: ProcessingConfig) -> ProcessingConfig:
@@ -184,12 +238,15 @@ class BookProcessor:
     def vision_available(self) -> bool:
         """Whether a vision-capable LLM engine is attached.
 
-        Drives the vision fallback gate. Mirrors the gate's historical
-        truthiness exactly: ``vision_llm_engine`` resolves to the text engine
-        when no dedicated vision engine is configured, so this reads "an LLM
-        engine exists", not "a dedicated vision engine is configured".
+        Drives the vision fallback gate and reads the same
+        :attr:`_active_vision_engine` reference as the vision identity
+        properties (#361), so the gate and the logged identity can never
+        disagree after the visual processor's engine is reassigned. Mirrors
+        the gate's historical truthiness: with no dedicated vision engine
+        the text engine runs vision, so this reads "an LLM engine exists",
+        not "a dedicated vision engine is configured".
         """
-        return bool(self.visual_processor and self.visual_processor.llm_engine)
+        return self._active_vision_engine is not None
 
     def _build_metadata_request(
         self,
@@ -412,7 +469,7 @@ class BookProcessor:
             file_path, file_hash=file_hash, fallback=fallback, dry_run=dry_run
         )
 
-        if self.llm_engine and text and text.strip():
+        if self.llm_engine is not None and text and text.strip():
             metadata = await self.llm_engine.get_book_metadata(
                 text, allowed_categories=doc_categories, context_name=file_path.name
             )

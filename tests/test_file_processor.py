@@ -494,15 +494,126 @@ class TestBookProcessor:
     def test_vision_available_mirrors_engine_truthiness(self, mock_ocr, mock_llm):
         """No dedicated vision engine: availability falls back to the text engine.
 
-        BookProcessor resolves ``vision_llm_engine = vision_llm_engine or
-        llm_engine`` at construction, so the gate reads "an LLM engine
-        exists" — exactly what this property preserves.
+        BookProcessor resolves the vision engine at construction as
+        ``vision_llm_engine if vision_llm_engine is not None else llm_engine``,
+        so the gate reads "an LLM engine exists" — exactly what this
+        property preserves.
         """
         processor = BookProcessor(mock_ocr, ProcessingConfig())
         assert processor.vision_available is False
 
         processor = BookProcessor(mock_ocr, ProcessingConfig(), mock_llm)
         assert processor.vision_available is True
+
+    def test_vision_identity_and_availability_follow_visual_processor_engine(
+        self, mock_ocr, mock_llm
+    ):
+        """Reassigning the visual processor's engine moves identity and gate together (#361).
+
+        Identity previously read the construction-time ``vision_llm_engine``
+        snapshot while availability read ``visual_processor.llm_engine``, so
+        a reassignment made the gate and the logged identity disagree.
+        """
+        from types import SimpleNamespace
+
+        mock_llm.provider = "deepinfra"
+        mock_llm.model_name = "text-model"
+        vision_engine = SimpleNamespace(provider="anthropic", model_name="claude-vision")
+        processor = BookProcessor(
+            mock_ocr, ProcessingConfig(), mock_llm, vision_llm_engine=vision_engine
+        )
+
+        assert processor.vision_available is True
+        assert processor.vision_provider == "anthropic"
+        assert processor.vision_model == "claude-vision"
+
+        # Detaching the engine the visual processor actually runs: the gate
+        # closes and identity empties instead of reporting the stale engine.
+        processor.visual_processor.llm_engine = None
+        assert processor.vision_available is False
+        assert processor.vision_provider == ""
+        assert processor.vision_model == ""
+
+        # Attaching a different engine: identity follows the new engine.
+        processor.visual_processor.llm_engine = mock_llm
+        assert processor.vision_available is True
+        assert processor.vision_provider == "deepinfra"
+        assert processor.vision_model == "text-model"
+
+        # Assigning through the vision_llm_engine property writes through to
+        # the visual processor, so execution and identity move together.
+        processor.vision_llm_engine = vision_engine
+        assert processor.visual_processor.llm_engine is vision_engine
+        assert processor.vision_llm_engine is vision_engine
+        assert processor.vision_available is True
+        assert processor.vision_provider == "anthropic"
+        assert processor.vision_model == "claude-vision"
+
+    def test_detaching_visual_processor_itself_diverges_getter_from_active_engine(
+        self, mock_ocr, mock_llm
+    ):
+        """Setting visual_processor=None is unsupported; pin the divergence (#373).
+
+        The supported detach is ``visual_processor.llm_engine = None``
+        (above). Replacing the whole visual processor leaves the
+        ``vision_llm_engine`` getter serving the construction snapshot
+        while the active engine, availability and identity all read
+        detached. No production path does this.
+        """
+        from types import SimpleNamespace
+
+        mock_llm.provider = "deepinfra"
+        mock_llm.model_name = "text-model"
+        vision_engine = SimpleNamespace(provider="anthropic", model_name="claude-vision")
+        processor = BookProcessor(
+            mock_ocr, ProcessingConfig(), mock_llm, vision_llm_engine=vision_engine
+        )
+
+        processor.visual_processor = None
+
+        assert processor.vision_llm_engine is vision_engine
+        assert processor._active_vision_engine is None
+        assert processor.vision_available is False
+        assert processor.vision_provider == ""
+        assert processor.vision_model == ""
+
+        # Assigning through the property after detach only moves the
+        # snapshot the getter serves; the active engine stays detached.
+        replacement = SimpleNamespace(provider="openai", model_name="gpt-4o")
+        processor.vision_llm_engine = replacement
+        assert processor.vision_llm_engine is replacement
+        assert processor._active_vision_engine is None
+        assert processor.vision_available is False
+
+    def test_falsy_vision_engine_is_not_replaced_by_text_engine(self, mock_ocr, mock_llm):
+        """Attached-ness is ``is not None``, never truthiness (#373).
+
+        A falsy-but-attached vision engine must survive construction
+        instead of silently falling back to the text engine.
+        """
+
+        class FalsyEngine:
+            provider = "anthropic"
+            model_name = "claude-vision"
+
+            def __bool__(self):
+                return False
+
+        falsy_engine = FalsyEngine()
+        processor = BookProcessor(
+            mock_ocr, ProcessingConfig(), mock_llm, vision_llm_engine=falsy_engine
+        )
+
+        assert processor.vision_llm_engine is falsy_engine
+        assert processor.vision_available is True
+        assert processor.vision_provider == "anthropic"
+        assert processor.vision_model == "claude-vision"
+
+        # The same attached-ness rule holds for the text engine: a
+        # falsy-but-attached text engine still supplies provider/model.
+        text_processor = BookProcessor(mock_ocr, ProcessingConfig(), falsy_engine)
+        assert text_processor.provider == "anthropic"
+        assert text_processor.model == "claude-vision"
 
 
 # Simplified version for the plan

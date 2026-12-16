@@ -3,8 +3,10 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 import typer
+from rich.console import Console
+from rich.panel import Panel
 
-from renai.cli import display_warnings, process_cmd
+from renai.cli import display_warnings, evaluate_cmd, process_cmd
 from renai.models.schemas import FallbackMode, ProcessingConfig
 
 
@@ -106,9 +108,63 @@ def test_process_cmd_success(tmp_path):
         assert config.vision_max_pages == 4
 
 
-def test_display_warnings_uses_resolved_vision_override():
-    """The vision warning must validate the model that will actually run,
-    including --vision-model / --vision-provider overrides (carried on the config)."""
+def _run_process_cmd_with_provider_model(tmp_path, provider, model):
+    """Invoke process_cmd with mocked pipeline/header/warnings; return pipeline kwargs."""
+    with (
+        patch("renai.cli.run_pipeline", new_callable=AsyncMock) as mock_run_pipeline,
+        patch("renai.cli.display_warnings"),
+        patch("renai.cli._print_process_header"),
+        patch("renai.utils.models_dev.is_vision_supported", return_value=True),
+        patch("renai.config.get_effective_vision_model", return_value="gpt-4"),
+        patch("renai.cli.app_settings.vision_provider", None),
+        patch("renai.cli.app_settings.vision_model", None),
+    ):
+        process_cmd(
+            directory=str(tmp_path),
+            mode="rename",
+            provider=provider,
+            model=model,
+            workers=2,
+            ocr_enhanced=False,
+            debug_ocr=False,
+            use_mutool=False,
+            mutool_path="",
+            extractor="pymupdf",
+            text_length=1000,
+            text_extraction="regular",
+            extraction_pages=5,
+            recursive=False,
+            update_metadata=False,
+            fallback_mode=FallbackMode.OCR,
+            move_scan_failures=False,
+            rename_images=False,
+            exif=False,
+            benchmark=False,
+            vision_max_pages=3,
+        )
+        assert mock_run_pipeline.call_count == 1
+        return mock_run_pipeline.call_args[1]
+
+
+def test_process_cmd_strips_text_provider_and_model_whitespace(tmp_path):
+    """CLI --provider/--model are stripped before reaching the pipeline (#381)."""
+    kwargs = _run_process_cmd_with_provider_model(tmp_path, " openai ", " gpt-4o ")
+    assert kwargs["provider"] == "openai"
+    assert kwargs["model"] == "gpt-4o"
+
+
+def test_process_cmd_blank_text_provider_and_model_fail_closed(tmp_path):
+    """Blank --provider stays "" (unknown-provider error downstream); blank
+    --model becomes None so the provider default applies (#381)."""
+    kwargs = _run_process_cmd_with_provider_model(tmp_path, " ", " ")
+    assert kwargs["provider"] == ""
+    assert kwargs["model"] is None
+
+
+def test_display_warnings_unverified_vision_names_effective_model():
+    """The unverified-vision row must name the model that will actually run,
+    including --vision-model / --vision-provider overrides (carried on the config),
+    and the rendered warning panel must actually include that row."""
     config = ProcessingConfig(
         fallback_mode=FallbackMode.VISION,
         vision_provider="custom",
@@ -116,13 +172,81 @@ def test_display_warnings_uses_resolved_vision_override():
     )
     with (
         patch("renai.cli.app_settings.show_warnings", True),
-        patch("renai.cli._vision_support_for", return_value=False) as mock_support,
+        patch("renai.utils.models_dev.is_catalog_available", return_value=False),
+        patch(
+            "renai.messages.cli.Warn.desc_vision_unverified", return_value="UNVERIFIED"
+        ) as mock_desc,
+        patch("renai.cli.console.print") as mock_print,
+        patch("sys.stdin.isatty", return_value=False),
+    ):
+        display_warnings("rename", False, config)
+
+    mock_desc.assert_called_once_with("custom-vision-model")
+    mock_print.assert_called_once()
+    panel = mock_print.call_args.args[0]
+    assert isinstance(panel, Panel)
+    render_console = Console(record=True, width=100, force_terminal=False)
+    with render_console.capture() as capture:
+        render_console.print(panel)
+    rendered = capture.get()
+    assert "VISION MODEL" in rendered
+    assert "UNVERIFIED" in rendered
+
+
+def test_display_warnings_treats_catalog_check_failure_as_unavailable():
+    """A crashy catalog check degrades to the unverified warning instead of crashing."""
+    config = ProcessingConfig(
+        fallback_mode=FallbackMode.VISION,
+        vision_provider="custom",
+        vision_model="custom-vision-model",
+    )
+    with (
+        patch("renai.cli.app_settings.show_warnings", True),
+        patch("renai.utils.models_dev.is_catalog_available", side_effect=RuntimeError("boom")),
+        patch(
+            "renai.messages.cli.Warn.desc_vision_unverified", return_value="UNVERIFIED"
+        ) as mock_desc,
+        patch("renai.cli.console.print") as mock_print,
+        patch("sys.stdin.isatty", return_value=False),
+    ):
+        display_warnings("rename", False, config)
+
+    mock_desc.assert_called_once_with("custom-vision-model")
+    mock_print.assert_called_once()
+
+
+def test_display_warnings_silent_for_unlisted_model_in_loaded_catalog():
+    """A loaded catalog that merely lacks the model stays silent: 'unknown' is
+    a deliberate outcome for custom/self-hosted models, not a lookup failure."""
+    config = ProcessingConfig(
+        fallback_mode=FallbackMode.VISION,
+        vision_provider="custom",
+        vision_model="self-hosted-model",
+    )
+    with (
+        patch("renai.cli.app_settings.show_warnings", True),
+        patch("renai.utils.models_dev.is_catalog_available", return_value=True),
+        patch("renai.messages.cli.Warn.desc_vision_unverified") as mock_desc,
         patch("renai.cli.console.print"),
         patch("sys.stdin.isatty", return_value=False),
     ):
         display_warnings("rename", False, config)
 
-    mock_support.assert_called_once_with("custom-vision-model")
+    mock_desc.assert_not_called()
+
+
+def test_evaluate_cmd_keyboard_interrupt_exits_130(tmp_path):
+    """A cancelled evaluation must fail like a cancelled process run
+    (issue #257 convention: cancelled is non-zero), not exit 0."""
+    with (
+        patch("renai.cli.run_evaluation_pipeline", side_effect=KeyboardInterrupt),
+        patch("renai.cli.console") as mock_console,
+    ):
+        with pytest.raises(typer.Exit) as exc_info:
+            evaluate_cmd(directory=str(tmp_path))
+
+    assert exc_info.value.exit_code == 130
+    mock_console.print.assert_any_call("\n[yellow]Evaluation cancelled.[/yellow]")
 
 
 def test_process_cmd_keyboard_interrupt(tmp_path):
@@ -308,7 +432,7 @@ def test_check_vision_model_guard_non_vision_model_aborts():
     from renai.cli import check_vision_model_guard
 
     with (
-        patch("renai.config.providers.get_effective_vision_model", return_value="llama3-text"),
+        patch("renai.config.get_effective_vision_model", return_value="llama3-text"),
         patch("renai.utils.models_dev.is_vision_supported", return_value=False),
         patch("renai.cli.console.print") as mock_print,
     ):
@@ -323,16 +447,20 @@ def test_check_vision_model_guard_non_vision_model_aborts():
 
 
 def test_check_vision_model_guard_passes_when_no_vision_needed():
-    """Non-vision configs skip the guard entirely — even with no vision model set."""
+    """Non-vision configs skip the guard entirely — even with no vision model set.
+
+    The config is built before the patch: the effective vision pair is
+    frozen at construction (#362), so the guard itself must not consult
+    the settings resolver at call time.
+    """
     from renai.cli import check_vision_model_guard
 
+    config = _config_for_guard(fallback_mode=FallbackMode.OCR, rename_images=False)
     with (
         patch("renai.config.get_effective_vision_model") as mock_effective,
         patch("renai.cli.console.print") as mock_print,
     ):
-        check_vision_model_guard(
-            _config_for_guard(fallback_mode=FallbackMode.OCR, rename_images=False)
-        )
+        check_vision_model_guard(config)
     mock_effective.assert_not_called()
     mock_print.assert_not_called()
 
@@ -349,6 +477,43 @@ def test_check_vision_model_guard_passes_with_supported_config_model():
             _config_for_guard(fallback_mode=FallbackMode.VISION, vision_model="gpt-4o")
         )
     mock_support.assert_called_once_with("gpt-4o")
+    mock_print.assert_not_called()
+
+
+def test_check_vision_model_guard_missing_provider_with_model_aborts():
+    """An explicit model with an empty resolved provider aborts at the guard (#378)."""
+    from renai.cli import check_vision_model_guard
+
+    with (
+        patch("renai.config.get_effective_vision_provider", return_value=""),
+        patch("renai.utils.models_dev.is_vision_supported", return_value=True) as mock_support,
+        patch("renai.cli.console.print") as mock_print,
+    ):
+        with pytest.raises(typer.Exit) as exc_info:
+            check_vision_model_guard(
+                _config_for_guard(fallback_mode=FallbackMode.VISION, vision_model="gpt-4o")
+            )
+        assert exc_info.value.exit_code == 1
+        assert mock_print.call_count == 1
+        panel_text = str(mock_print.call_args[0][0].renderable)
+        assert "no vision provider is set" in panel_text
+        assert "gpt-4o" in panel_text
+        mock_support.assert_not_called()
+
+
+def test_check_vision_model_guard_passes_when_no_vision_needed_with_empty_provider():
+    """Stale ("", model) config must not break text-only runs (#378)."""
+    from renai.cli import check_vision_model_guard
+
+    with patch("renai.config.get_effective_vision_provider", return_value=""):
+        config = _config_for_guard(
+            fallback_mode=FallbackMode.OCR, rename_images=False, vision_model="gpt-4o"
+        )
+    assert config.effective_vision_provider == ""
+    assert config.effective_vision_model == "gpt-4o"
+
+    with patch("renai.cli.console.print") as mock_print:
+        check_vision_model_guard(config)
     mock_print.assert_not_called()
 
 
@@ -401,6 +566,31 @@ def test_process_cmd_invalid_settings_reports_and_exits():
         assert "settings file is invalid" in printed
 
 
+def test_process_cmd_invalid_settings_redacts_api_key_input():
+    """A malformed api_key value must not reach the terminal settings error (#387)."""
+    from pydantic import ValidationError
+
+    sentinel = 987654321
+    error_details = {
+        "type": "string_type",
+        "loc": ("providers", "openai", "api_key"),
+        "input": sentinel,
+    }
+    validation_error = ValidationError.from_exception_data("AppSettings", [error_details])
+
+    with (
+        patch("renai.cli.console") as mock_console,
+        patch("renai.cli.config_load_error", validation_error),
+    ):
+        with pytest.raises(typer.Exit) as exc_info:
+            process_cmd(directory=".", mode="rename")
+        assert exc_info.value.exit_code == 1
+        printed = str(mock_console.print.call_args_list[0][0][0])
+        assert str(sentinel) not in printed
+        assert "api_key" in printed
+        assert "settings file is invalid" in printed
+
+
 def test_process_cmd_invalid_fallback_mode_exits_cleanly():
     """An invalid fallback_mode must map to a clear exit, not a raw ValueError."""
     with (
@@ -425,7 +615,7 @@ def test_process_cmd_config_error_precedes_vision_guard(tmp_path):
         patch("renai.cli.console") as mock_console,
         patch("renai.cli.app_settings.fallback_mode", "bogus"),
         patch("renai.utils.models_dev.is_vision_supported", return_value=False),
-        patch("renai.config.providers.get_effective_vision_model", return_value="llama3-text"),
+        patch("renai.config.get_effective_vision_model", return_value="llama3-text"),
     ):
         with pytest.raises(typer.Exit) as exc_info:
             process_cmd(
@@ -461,3 +651,43 @@ def test_process_cmd_unrelated_config_valueerror_not_mislabeled(tmp_path):
         printed = str(mock_console.print.call_args_list[0][0][0])
         assert "boom: bad crop setting" in printed
         assert "none, ocr, vision, move" not in printed
+
+
+def test_process_cmd_validation_error_without_loc_does_not_echo_input(tmp_path):
+    """Empty-loc ProcessingConfig errors render via the formatter (#390).
+
+    Regression pin for the ``str(exc)`` fallback removal: pydantic's own
+    string embeds input values, so it must never reach the console.
+    """
+    from pydantic import ValidationError
+
+    secret = "sk-SUPERSECRET-390cli"
+    validation_error = ValidationError.from_exception_data(
+        "ProcessingConfig",
+        [
+            {
+                "type": "value_error",
+                "loc": (),
+                "input": secret,
+                "ctx": {"error": ValueError(f"bad value {secret}")},
+            }
+        ],
+    )
+    with (
+        patch("renai.cli.console") as mock_console,
+        patch(
+            "renai.models.schemas.ProcessingConfig.from_app_settings",
+            side_effect=validation_error,
+        ),
+    ):
+        with pytest.raises(typer.Exit) as exc_info:
+            process_cmd(
+                directory=str(tmp_path),
+                mode="rename",
+                fallback_mode=FallbackMode.OCR,
+            )
+        assert exc_info.value.exit_code == 1
+        printed = str(mock_console.print.call_args_list[0][0][0])
+        assert secret not in printed
+        assert "bad value ***" in printed
+        assert "validation failed" not in printed

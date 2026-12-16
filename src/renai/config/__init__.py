@@ -72,6 +72,7 @@ from renai.config.settings import (
     ProviderSettings,
     app_settings,
     config_load_error,
+    format_config_load_error,
     provider_settings,
 )
 
@@ -115,6 +116,7 @@ __all__ = [
     "ProviderSettings",
     "app_settings",
     "config_load_error",
+    "format_config_load_error",
     "get_allowed_categories",
     "get_api_key",
     "get_base_url",

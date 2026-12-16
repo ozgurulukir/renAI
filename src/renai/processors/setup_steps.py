@@ -233,8 +233,12 @@ def _prompt_and_validate_api_key(
         if api_key is None:
             raise KeyboardInterrupt
 
+        # Strip pasted padding (#385): validate and persist the real key,
+        # and recognize a padded " not-required " sentinel for custom.
+        api_key = api_key.strip()
+
         # If they leave it empty, or if custom and default "not-required", skip validation
-        if not api_key.strip():
+        if not api_key:
             return "not-required" if is_custom else ""
         if is_custom and api_key == "not-required":
             return api_key
@@ -372,7 +376,10 @@ def _build_final_config_and_secrets(
         config["vision_model"] = vision_model
 
     for name, data in configured.items():
-        secrets[f"{name}_api_key"] = data["api_key"]
+        # Never persist pasted padding (#385); readers strip too, but the
+        # stored secret should already be the real key.
+        stripped_api_key = data["api_key"].strip()
+        secrets[f"{name}_api_key"] = stripped_api_key
         provider_entry = {
             "base_url": data["base_url"].strip(),
             "default_model": (
@@ -381,7 +388,7 @@ def _build_final_config_and_secrets(
         }
         ProviderConfig.model_validate(provider_entry)
         config["providers"][name] = provider_entry
-        if not data["api_key"].strip():
+        if not stripped_api_key:
             console.print(msg.Provider.NO_KEY_WARN.format(name.upper()))
 
     return config, secrets
