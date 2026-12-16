@@ -47,6 +47,9 @@ rather than silently running on defaults.
 2. **`secrets.toml`**: `<provider>_api_key` (e.g., `deepinfra_api_key`, `groq_api_key`)
 3. **`settings.toml`**: `[providers.<name>].api_key`
 
+Whitespace-only key values count as unset at every source, and surrounding whitespace is stripped before use — a
+blank higher-precedence value therefore falls through to the next source instead of shadowing a real key.
+
 > **Warning — the `not-required` sentinel:** `CUSTOM_API_KEY` defaults to `not-required` for keyless local servers
 > (Ollama, LM Studio, LocalAI). If your custom endpoint requires authentication, you must set `CUSTOM_API_KEY` or
 > `custom_api_key` in `secrets.toml` to a real key.

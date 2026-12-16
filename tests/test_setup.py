@@ -940,3 +940,56 @@ def test_prompt_and_validate_api_key_skip_and_cancel():
         pytest.raises(KeyboardInterrupt),
     ):
         _prompt_and_validate_api_key("openai", "https://api.openai.com/v1")
+
+
+def test_prompt_and_validate_api_key_strips_whitespace():
+    """Pasted padding is stripped before validation and return (#385)."""
+    from renai.processors.setup_steps import _prompt_and_validate_api_key
+
+    mock_password = MagicMock()
+    mock_password.ask.return_value = " sk-real "
+
+    with (
+        patch("questionary.password", return_value=mock_password),
+        patch(
+            "renai.processors.setup_steps._validate_api_key", return_value=(True, "")
+        ) as mock_validate,
+        patch("renai.processors.setup_steps.console.print"),
+    ):
+        assert _prompt_and_validate_api_key("openai", "https://api.openai.com/v1") == "sk-real"
+        mock_validate.assert_called_once_with("https://api.openai.com/v1", "sk-real")
+
+
+def test_prompt_and_validate_api_key_padded_custom_sentinel_skips_validation():
+    """A padded "not-required" for custom is the sentinel, not a real key (#385)."""
+    from renai.processors.setup_steps import _prompt_and_validate_api_key
+
+    mock_password = MagicMock()
+    mock_password.ask.return_value = " not-required "
+
+    with (
+        patch("questionary.password", return_value=mock_password),
+        patch("renai.processors.setup_steps._validate_api_key") as mock_validate,
+        patch("renai.processors.setup_steps.console.print"),
+    ):
+        key = _prompt_and_validate_api_key("custom", "http://localhost:8000/v1", is_custom=True)
+        assert key == "not-required"
+        mock_validate.assert_not_called()
+
+
+def test_build_final_config_strips_api_key_whitespace():
+    """Secrets are persisted without pasted padding (#385)."""
+    from renai.processors.setup_steps import _build_final_config_and_secrets
+
+    _config, secrets = _build_final_config_and_secrets(
+        configured={
+            "custom": {
+                "base_url": "http://localhost:1234/v1",
+                "models": ["custom-model"],
+                "api_key": " test-key ",
+            }
+        },
+        default_provider="custom",
+        default_model="custom-model",
+    )
+    assert secrets["custom_api_key"] == "test-key"

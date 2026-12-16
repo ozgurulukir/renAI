@@ -1,3 +1,4 @@
+# ruff: noqa: E402 -- renai imports intentionally follow the sys.path bootstrap below.
 import asyncio
 import os
 import sys
@@ -6,11 +7,17 @@ import time
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-# Add src to path if running from root or scripts/
-if (Path.cwd() / "src").exists():
-    sys.path.insert(0, str(Path.cwd() / "src"))
-elif (Path.cwd().parent / "src").exists():
-    sys.path.insert(0, str(Path.cwd().parent / "src"))
+# Add src to path, resolved from this file so the script runs standalone
+# from any cwd (pinned by tests/test_benchmark_organize_smoke.py, #377).
+# A copy moved outside the repo tree fails here with a clear message
+# instead of a bare ModuleNotFoundError (#382).
+_SRC_DIR = Path(__file__).resolve().parent.parent / "src"
+if not (_SRC_DIR / "renai").is_dir():
+    sys.exit(
+        f"Cannot run {Path(__file__).name}: expected renai source at {_SRC_DIR / 'renai'}, "
+        "but it does not exist. Run this script from inside the renAI repo tree."
+    )
+sys.path.insert(0, str(_SRC_DIR))
 
 from renai.models import ProcessingResult
 from renai.models.schemas import ProcessingConfig
@@ -114,4 +121,13 @@ def benchmark():
 
 
 if __name__ == "__main__":
+    # Early exit so direct invocation (relative/./symlink paths) can be
+    # smoke-tested without writing the benchmark's large temp files (#382).
+    # Checked after the imports above: --help still exercises the bootstrap.
+    if "--help" in sys.argv[1:] or "-h" in sys.argv[1:]:
+        print(
+            "Usage: python scripts/benchmark_organize.py\n"
+            "Runs the organize-mode hash/move benchmark; takes no arguments."
+        )
+        raise SystemExit(0)
     benchmark()

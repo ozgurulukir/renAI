@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from pydantic import ValidationError
 
 from renai.config.folder_rules import _is_path_prefix
 from renai.config.providers import _KEY_PRECEDENCE_WARNED, get_api_key
@@ -15,7 +17,9 @@ from renai.config.settings import (
     ProviderConfig,
     ProviderSettings,
     _annotate_toml_decode_error,
+    _log_config_load_failure,
     _recover_provider_registry,
+    format_config_load_error,
 )
 from renai.engines.llm import LLMEngine
 from renai.models.schemas import FallbackMode, ImageMetadata, ProcessingConfig
@@ -62,6 +66,191 @@ def test_api_keys_redacted_in_repr() -> None:
     assert secret_table not in repr(app)
     assert secret_declared not in repr(prov)
     assert secret_extra not in repr(prov)
+
+
+def test_log_config_load_failure_redacts_api_key_inputs(caplog) -> None:
+    """Malformed *_api_key values never reach the config-load log line (#387)."""
+    sentinel = "987654321"
+    with pytest.raises(ValidationError) as exc_info:
+        ProviderConfig(
+            base_url="https://api.example.com/v1", api_key=int(sentinel), default_model="gpt-4"
+        )
+    with caplog.at_level(logging.ERROR, logger="renai.config.settings"):
+        _log_config_load_failure(exc_info.value)
+    assert sentinel not in caplog.text
+    assert "api_key" in caplog.text
+    assert "string_type" in caplog.text
+    assert sentinel not in format_config_load_error(exc_info.value)
+
+
+def test_log_config_load_failure_redacts_nested_and_sibling_secrets(caplog) -> None:
+    """Nested provider keys and parent-dict inputs stay out of the log (#387)."""
+    # Nested loc: providers.openai.api_key
+    with pytest.raises(ValidationError) as exc_info:
+        AppSettings(
+            providers={
+                "openai": {
+                    "base_url": "https://api.openai.com/v1",
+                    "default_model": "gpt-4o-mini",
+                    "api_key": 123456,
+                }
+            }
+        )
+    with caplog.at_level(logging.ERROR, logger="renai.config.settings"):
+        _log_config_load_failure(exc_info.value)
+    assert "123456" not in caplog.text
+    assert "providers.openai.api_key" in caplog.text
+
+    # Missing-field error: pydantic's input is the whole parent dict, which
+    # contains a valid secret on a sibling field — must not echo it.
+    caplog.clear()
+    secret = "sk-VALID-SECRET-999"
+    with pytest.raises(ValidationError) as exc_info:
+        ProviderConfig(default_model="gpt-4", api_key=secret)
+    with caplog.at_level(logging.ERROR, logger="renai.config.settings"):
+        _log_config_load_failure(exc_info.value)
+    assert secret not in caplog.text
+    assert "base_url" in caplog.text
+
+
+def test_format_config_load_error_omits_all_input_values() -> None:
+    """Non-secret inputs are omitted too, keeping loc/msg/type only (#387)."""
+    with pytest.raises(ValidationError) as exc_info:
+        AppSettings(workers=99999)
+    rendered = format_config_load_error(exc_info.value)
+    assert "99999" not in rendered
+    assert "workers" in rendered
+    assert "less_than_equal" in rendered
+
+    # Non-validation errors (TOML/OS style) render as-is, without crashing.
+    assert format_config_load_error(RuntimeError("boom")) == "boom"
+
+
+def test_format_config_load_error_survives_broken_errors(caplog) -> None:
+    """A ValidationError whose errors() raises must not crash import-time logging (#387)."""
+    empty = ValidationError.from_exception_data("AppSettings", [])
+    assert format_config_load_error(empty) == "validation failed (no details)"
+
+    with pytest.raises(ValidationError) as exc_info:
+        ProviderSettings(openai_api_key=987654321)
+    with (
+        patch.object(ValidationError, "errors", side_effect=RuntimeError("broken")),
+        caplog.at_level(logging.ERROR, logger="renai.config.settings"),
+    ):
+        _log_config_load_failure(exc_info.value)  # must not raise
+    assert "987654321" not in caplog.text
+    assert "details unavailable" in caplog.text
+
+
+def test_format_config_load_error_survives_malformed_errors_payloads(caplog) -> None:
+    """Malformed errors() payloads must not crash the recovery path (#389)."""
+    with pytest.raises(ValidationError) as exc_info:
+        ProviderSettings(openai_api_key=987654321)
+    exc = exc_info.value
+
+    # loc=None / loc=int fall back to <model>; msg/type are still rendered.
+    with patch.object(
+        ValidationError, "errors", return_value=[{"loc": None, "msg": "x", "type": "t"}]
+    ):
+        assert format_config_load_error(exc) == "<model>: x [type=t]"
+    with patch.object(
+        ValidationError, "errors", return_value=[{"loc": 123, "msg": "x", "type": "t"}]
+    ):
+        assert format_config_load_error(exc) == "<model>: x [type=t]"
+
+    # A plain-string loc renders as-is, not garbled character by character.
+    with patch.object(
+        ValidationError,
+        "errors",
+        return_value=[{"loc": "api_key", "msg": "bad", "type": "string_type"}],
+    ):
+        assert format_config_load_error(exc) == "api_key: bad [type=string_type]"
+
+    # Non-dict entries are skipped; well-formed dict entries still render.
+    with patch.object(
+        ValidationError,
+        "errors",
+        return_value=[
+            "string-not-dict",
+            {"loc": ("api_key",), "msg": "bad", "type": "string_type"},
+        ],
+    ):
+        assert format_config_load_error(exc) == "api_key: bad [type=string_type]"
+
+    # Nothing renderable remains -> details unavailable, never str(exc).
+    with patch.object(ValidationError, "errors", return_value=["string-not-dict"]):
+        assert format_config_load_error(exc) == "validation failed (details unavailable)"
+
+    # errors() returning a dict instead of a list must not raise.
+    with patch.object(
+        ValidationError,
+        "errors",
+        return_value={"loc": ("api_key",), "msg": "bad", "type": "string_type"},
+    ):
+        assert format_config_load_error(exc) == "validation failed (details unavailable)"
+
+    # The import-time logging path survives a loc=None payload too.
+    with (
+        patch.object(
+            ValidationError, "errors", return_value=[{"loc": None, "msg": "x", "type": "t"}]
+        ),
+        caplog.at_level(logging.ERROR, logger="renai.config.settings"),
+    ):
+        _log_config_load_failure(exc)  # must not raise
+    assert "<model>: x [type=t]" in caplog.text
+
+    # A plain-string loc renders the field name as-is, not garbled per
+    # character, in both the formatter and the import-time log line (#390).
+    with (
+        patch.object(
+            ValidationError,
+            "errors",
+            return_value=[{"loc": "api_key", "msg": "bad", "type": "string_type"}],
+        ),
+        caplog.at_level(logging.ERROR, logger="renai.config.settings"),
+    ):
+        caplog.clear()
+        assert format_config_load_error(exc) == "api_key: bad [type=string_type]"
+        _log_config_load_failure(exc)
+    assert "offending field(s): api_key" in caplog.text
+    assert "a.p.i._.k.e.y" not in caplog.text
+
+
+def test_format_config_load_error_scrubs_values_interpolated_into_msg():
+    """A validator message embedding its input/ctx must not leak it (#390)."""
+    secret = "sk-SUPERSECRET-390recon"
+    ctx_error = ValidationError.from_exception_data(
+        "ProviderSettings",
+        [
+            {
+                "type": "value_error",
+                "loc": ("openai_api_key",),
+                "input": secret,
+                "ctx": {"error": ValueError(f"bad key {secret}")},
+            }
+        ],
+    )
+    formatted = format_config_load_error(ctx_error)
+    assert secret not in formatted
+    assert "openai_api_key" in formatted
+    assert "***" in formatted
+
+    # A nested input string echoed into the message is scrubbed too, while
+    # ordinary template wording around it survives.
+    nested = ValidationError.from_exception_data(
+        "M",
+        [
+            {
+                "type": "greater_than_equal",
+                "loc": (),
+                "input": {"api_key": secret},
+                "ctx": {"ge": 1},
+            }
+        ],
+    )
+    formatted_nested = format_config_load_error(nested)
+    assert secret not in formatted_nested
+    assert "greater than or equal to 1" in formatted_nested
 
 
 async def test_setup_engines_honors_api_key_precedence() -> None:

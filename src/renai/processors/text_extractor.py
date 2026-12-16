@@ -96,6 +96,13 @@ class TextExtractor:
 
     quarantine: Quarantine
 
+    # Class-level defaults so ``__new__``-built doubles that never ran
+    # ``__init__`` still read the quarantine flags (the text-cache key reads
+    # them on every cache-enabled extract, #360). ``__init__`` and
+    # ``setup_move_folders`` set the instance values.
+    skip_scan_files: bool = False
+    move_scan_failures: bool = False
+
     def __init__(
         self,
         ocr_engine: OCREngine,
@@ -193,7 +200,8 @@ class TextExtractor:
             # they must never share a row. The settings fingerprint covers every
             # knob that changes the produced text (length, mode, head ratio,
             # pages, extractor backend, sufficiency threshold, plain-text read
-            # cap, OCR language/DPI/PSM).
+            # cap, OCR language/DPI/PSM, and the quarantine flags
+            # skip_scan_files/move_scan_failures, #360).
             ocr = self.ocr_engine.text_cache_fingerprint_inputs()
             cache_key = TextCacheKey(
                 file_hash=file_hash,
@@ -217,6 +225,8 @@ class TextExtractor:
                     ocr_tail_pages=ocr.ocr_tail_pages,
                     subprocess_timeout=ocr.subprocess_timeout,
                     mutool_path=ocr.mutool_path,
+                    skip_scan_files=self.skip_scan_files,
+                    move_scan_failures=self.move_scan_failures,
                 ),
             )
 
@@ -516,7 +526,13 @@ class TextExtractor:
         move_scan_failures: bool = False,
         dry_run: bool = False,
     ) -> None:
-        """Initialize folder paths for move-based fallback (called once, sync is fine)."""
+        """Initialize folder paths for move-based fallback (called once, sync is fine).
+
+        Flags are assigned unconditionally (not latched on): re-running setup
+        with a flag off clears any previously configured quarantine dir, so
+        the flags — and therefore the text-cache key (#360) — always match
+        the latest setup call.
+        """
         self.fallback_base_dir = base_dir
 
         if skip_ocr_checks:
@@ -524,9 +540,15 @@ class TextExtractor:
             if not dry_run:
                 self.quarantine.needs_scan_dir.mkdir(parents=True, exist_ok=True)
             self.skip_scan_files = True
+        else:
+            self.quarantine.needs_scan_dir = None
+            self.skip_scan_files = False
 
         if move_scan_failures:
             self.quarantine.scan_failures_dir = base_dir / SCAN_FAILURES_DIR_NAME
             if not dry_run:
                 self.quarantine.scan_failures_dir.mkdir(parents=True, exist_ok=True)
             self.move_scan_failures = True
+        else:
+            self.quarantine.scan_failures_dir = None
+            self.move_scan_failures = False

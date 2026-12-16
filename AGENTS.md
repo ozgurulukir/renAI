@@ -90,7 +90,7 @@ Formatting, Ruff rule selection, and Pyright settings live in `pyproject.toml` a
 
 - **Root-boundary checks**: Always route moves/copies through `safe_move_file` / `safe_copy_file` (`file_ops/operations.py`), which enforce `ensure_within_root` before dry-run or physical I/O.
 - **Symlink & size guards**: `TextExtractor` skips symlinks and caps Office files at 50 MiB; `VisualProcessor` caps vision images at 50 MiB.
-- **Secrets & atomic writes**: `ProviderSettings.__repr_args__` redacts `*_api_key` fields; `setup.py` writes `secrets.toml` via `tempfile.mkstemp` with `0o600` permissions; `ensure_secure_dir()` secures app directories.
+- **Secrets & atomic writes**: `ProviderSettings.__repr_args__` redacts `*_api_key` fields; `setup.py` writes `secrets.toml` via `tempfile.mkstemp` with `0o600` permissions; `ensure_secure_dir()` secures app directories. **Validators must never interpolate values into messages** (`raise ValueError(f"... {value}")`): pydantic error text is logged and shown to users, so a secret-bearing input would leak into logs users attach to bug reports (issue #390). `format_config_load_error` scrubs known `input`/`ctx` strings from messages as a backstop, but validators must not put values in messages in the first place.
 - **Prompt injection defense**: `neutralise_closing_tags` (`engines/prompts.py`) defuses embedded `</document_content>` and `</initial_metadata>` sequences before prompt wrapping.
 - **External executables**: `OCREngine._validate_mutool` resolves and validates the `mutool` executable before spawning `PageRenderer` subprocesses.
 
@@ -99,9 +99,10 @@ Formatting, Ruff rule selection, and Pyright settings live in `pyproject.toml` a
 CI workflow (`.github/workflows/ci.yml`) runs on `push` (`main`, `develop`) and `pull_request` (`main`):
 
 - **test**: `uv sync --frozen --group test` -> `uv run pytest tests/ -v --tb=short --cov=src/renai --cov-report=xml --cov-report=term-missing --cov-fail-under=90` (with `mupdf-tools` installed).
-- **lint**: `uv sync --frozen --group lint` -> `uv run ruff check src/ tests/` + `uv run ruff format --check src/ tests/` + `uv run pyright src/renai`.
+- **lint**: `uv sync --frozen --group lint` -> `uv run ruff check src/ tests/ scripts/` + `uv run ruff format --check src/ tests/ scripts/` + `uv run pyright src/renai`.
+- **test-macos**: macOS subset (`tests/test_folder_rules.py`, `tests/test_provider_keys_and_config.py`) on `macos-latest`; `test_folder_rules.py` provides the APFS case-folding coverage Ubuntu CI cannot reproduce, and the provider-keys suite is included as a related config suite.
 - **build**: `uv build` (verified clean `sdist` allowlist in `pyproject.toml`, wheel install + `renai --help`, bundled `prompts/*.txt` and `config/*.default.toml`).
-- **Markdown**: `rumdl check .` (rules in `.rumdl.toml`).
+- **Markdown**: `uvx rumdl@0.2.14 check .` (rules in `.rumdl.toml`; version pinned so CI and local runs agree).
 
 ## Pull Request & Commit Guidelines
 
@@ -109,7 +110,7 @@ CI workflow (`.github/workflows/ci.yml`) runs on `push` (`main`, `develop`) and 
 - Run before committing or opening a PR:
 
   ```bash
-  uv run ruff check src/ tests/ && uv run ruff format --check src/ tests/ && uv run pyright src/renai && uv run pytest tests/ -v --cov=src/renai --cov-fail-under=90 && rumdl check .
+  uv run ruff check src/ tests/ scripts/ && uv run ruff format --check src/ tests/ scripts/ && uv run pyright src/renai && uv run pytest tests/ -v --cov=src/renai --cov-fail-under=90 && uvx rumdl@0.2.14 check .
   ```
 
 - When changing CLI flags, settings, or user-visible behavior, update `README.md`, relevant [`docs/`](docs/index.md) pages, and `CHANGELOG.md`.

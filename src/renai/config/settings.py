@@ -16,10 +16,10 @@ API Keys (provider-specific):
 """
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -35,12 +35,46 @@ from renai.config.constants import (
 logger = logging.getLogger(__name__)
 
 
+def _normalize_str_input(v: Any, *, none_if_blank: bool) -> Any:
+    """Decode bytes-like input, then strip whitespace like the ``str`` path.
+
+    Pydantic happily decodes ``bytes``/``bytearray`` into ``str``, so a
+    ``mode="before"`` validator that only handles ``str`` would let padded
+    bytes (``b" sk "``) or blank bytes (``b" "``) slip past the load-time
+    stripping contract (#388). Decoding here keeps one consistent policy
+    for every strip validator. Invalid UTF-8 raises ``UnicodeDecodeError``
+    (a ``ValueError`` subclass), which pydantic wraps as a
+    ``ValidationError`` instead of propagating raw.
+    """
+    if isinstance(v, (bytes, bytearray)):
+        v = v.decode("utf-8")
+    if isinstance(v, str):
+        stripped = v.strip()
+        return (stripped or None) if none_if_blank else stripped
+    return v
+
+
 class ProviderConfig(BaseModel):
     """Provider configuration model."""
 
     base_url: str = Field(min_length=1, description="Base URL for the provider API")
     api_key: str | None = Field(default=None, repr=False, description="Provider API key")
     default_model: str = Field(min_length=1, description="Default model name for the provider")
+
+    # Whitespace-only values count as blank (#381): stripping here makes
+    # " " fail min_length=1 below as a clear config-load error instead of
+    # propagating a nonsense model/URL into the text path.
+    @field_validator("base_url", "default_model", mode="before")
+    @classmethod
+    def _strip_required_fields(cls, v: Any) -> Any:
+        return _normalize_str_input(v, none_if_blank=False)
+
+    # api_key is optional, so blank counts as unset (None, #385) rather
+    # than failing load like the required fields above.
+    @field_validator("api_key", mode="before")
+    @classmethod
+    def _strip_api_key(cls, v: Any) -> Any:
+        return _normalize_str_input(v, none_if_blank=True)
 
 
 class AppSettings(BaseSettings):
@@ -238,6 +272,22 @@ class AppSettings(BaseSettings):
         toml_file=(SETTINGS_DEFAULT_FILE, SETTINGS_USER_FILE),
     )
 
+    # Whitespace-only provider/model values count as unset (#378), matching
+    # the empty-string convention: "" already means "not set" for the
+    # nullable fields, so " " must not freeze into a nonsense pair.
+    @field_validator("model", "vision_provider", "vision_model", mode="before")
+    @classmethod
+    def _strip_nullable_provider_model(cls, v: Any) -> Any:
+        return _normalize_str_input(v, none_if_blank=True)
+
+    @field_validator("provider", mode="before")
+    @classmethod
+    def _strip_provider(cls, v: Any) -> Any:
+        # Non-nullable: a blank provider stays "" so downstream validation
+        # fails closed on an unknown provider instead of silently
+        # defaulting to an unrelated one.
+        return _normalize_str_input(v, none_if_blank=False)
+
     @classmethod
     def settings_customise_sources(
         cls,
@@ -283,6 +333,34 @@ class ProviderSettings(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="", extra="allow")
 
+    # Whitespace-only model values count as unset (#381), matching the
+    # AppSettings convention (#378): nullable *_model fields fall back to
+    # the provider default instead of sending " " to the API.
+    @field_validator("deepinfra_model", "openrouter_model", "openai_model", mode="before")
+    @classmethod
+    def _strip_nullable_models(cls, v: Any) -> Any:
+        return _normalize_str_input(v, none_if_blank=True)
+
+    @field_validator("custom_api_base_url", "custom_model", "custom_api_key", mode="before")
+    @classmethod
+    def _strip_custom_fields(cls, v: Any) -> Any:
+        # Non-nullable: strip only. "" is already the accepted "unset"
+        # value for custom_api_base_url (get_base_url falls back on falsy),
+        # and custom_model stays ""-tolerant rather than aborting config
+        # load over a blank entry (#381). custom_api_key follows the same
+        # rule (#385): a padded " not-required " normalizes to the sentinel
+        # and "" counts as unset at the get_api_key seam.
+        return _normalize_str_input(v, none_if_blank=False)
+
+    # Nullable *_api_key fields: blank counts as unset (#385), matching
+    # the *_model convention above. Extra *_api_key fields (arbitrary
+    # catalog providers) have no declared validator and are normalized
+    # at the get_api_key seam instead.
+    @field_validator("deepinfra_api_key", "openrouter_api_key", "openai_api_key", mode="before")
+    @classmethod
+    def _strip_nullable_api_keys(cls, v: Any) -> Any:
+        return _normalize_str_input(v, none_if_blank=True)
+
     def __repr_args__(self) -> Iterable[tuple[str | None, Any]]:
         """Exclude any ``*_api_key`` fields (including dynamic extra fields) from repr."""
         return [
@@ -317,19 +395,118 @@ class ProviderSettings(BaseSettings):
 config_load_error: Exception | None = None
 
 
+def _format_error_loc(raw_loc: Any) -> str:
+    """Render an error ``loc`` as dotted text.
+
+    Real pydantic locs are tuples; a plain string is rendered as-is rather
+    than joined character-by-character, and anything else is ``<model>``.
+    """
+    if isinstance(raw_loc, str):
+        return raw_loc or "<model>"
+    if isinstance(raw_loc, (tuple, list)):
+        return ".".join(str(part) for part in raw_loc) or "<model>"
+    return "<model>"
+
+
+_MAX_ERROR_PAYLOAD_DEPTH = 4
+_MIN_SCRUB_LENGTH = 3
+
+
+def _collect_string_values(value: Any, _depth: int = 0) -> list[str]:
+    """Collect the string leaves of an error ``input``/``ctx`` payload."""
+    collected: list[str] = []
+    if _depth <= _MAX_ERROR_PAYLOAD_DEPTH:
+        if isinstance(value, str):
+            collected = [value] if value else []
+        elif isinstance(value, (bytes, bytearray)):
+            text = bytes(value).decode("utf-8", errors="replace")
+            collected = [text] if text else []
+        elif isinstance(value, BaseException):
+            collected = _collect_string_values(str(value), _depth + 1)
+        elif isinstance(value, dict):
+            for item in value.values():
+                collected.extend(_collect_string_values(item, _depth + 1))
+        elif isinstance(value, (list, tuple, set, frozenset)):
+            for item in value:
+                collected.extend(_collect_string_values(item, _depth + 1))
+    return collected
+
+
+def _scrub_error_message(msg: str, err: Mapping[str, Any]) -> str:
+    """Remove input/ctx string values echoed into a validator message.
+
+    Only values of at least 3 characters are scrubbed, so coincidental
+    short substrings in legitimate wording survive; input values are
+    scrubbed before composite ctx strings (e.g. a ``ValueError`` message)
+    so the surrounding wording is preserved where possible.
+    """
+    for source in (err.get("input"), err.get("ctx")):
+        for value in sorted(set(_collect_string_values(source)), key=len, reverse=True):
+            if len(value) >= _MIN_SCRUB_LENGTH:
+                msg = msg.replace(value, "***")
+    return msg
+
+
+def format_config_load_error(exc: Exception) -> str:
+    """Render a config load failure without echoing any input values.
+
+    ``str(ValidationError)`` embeds the offending ``input_value``. For
+    ``*_api_key`` fields that writes key-shaped values into logs users
+    attach to bug reports (#387); a ``missing``/model error on a sibling
+    field can even echo the whole parent dict, secret included. So this
+    rebuilds details from ``loc``/``msg``/``type`` only, for every field:
+    predicate-free, and future secret fields are covered automatically.
+    As a backstop, any ``input``/``ctx`` string echoed into ``msg`` (e.g. a
+    future ``value_error`` validator interpolating the offending value) is
+    scrubbed to ``***`` — see AGENTS.md "Secrets, Errors & Logging".
+    Non-validation errors (e.g. TOML decode) carry positions/paths, not
+    source values, and are rendered as-is.
+    """
+    if not isinstance(exc, ValidationError):
+        return str(exc)
+    try:
+        errors = exc.errors()
+    except Exception:
+        # Never fall back to str(exc): it would reintroduce the input leak,
+        # and raising here would crash the import-time recovery path.
+        return "validation failed (details unavailable)"
+    if not isinstance(errors, (list, tuple)):
+        return "validation failed (details unavailable)"
+    if not errors:
+        return "validation failed (no details)"
+    parts: list[str] = []
+    try:
+        for err in errors:
+            if not isinstance(err, dict):
+                continue
+            loc = _format_error_loc(err.get("loc", ()))
+            msg = _scrub_error_message(str(err.get("msg") or "validation error"), err)
+            err_type = err.get("type")
+            parts.append(f"{loc}: {msg} [type={err_type}]" if err_type else f"{loc}: {msg}")
+    except Exception:
+        # Backstop: malformed payloads must never crash the recovery path.
+        parts = []
+    if not parts:
+        return "validation failed (details unavailable)"
+    return "; ".join(parts)
+
+
 def _log_config_load_failure(exc: Exception) -> None:
     """Log a settings load failure, naming the offending field(s) when known."""
     if isinstance(exc, ValidationError):
-        fields = ", ".join(
-            sorted({".".join(str(part) for part in err["loc"]) for err in exc.errors()})
-        )
+        try:
+            fields = ", ".join(
+                sorted({_format_error_loc(err.get("loc", ())) for err in exc.errors()})
+            )
+        except Exception:
+            fields = "<unknown>"
         logger.error(
             "Invalid renAI configuration; offending field(s): %s. Details: %s",
             fields,
-            exc,
+            format_config_load_error(exc),
         )
     else:
-        logger.error("Failed to load renAI configuration: %s", exc)
+        logger.error("Failed to load renAI configuration: %s", format_config_load_error(exc))
 
 
 def _recover_provider_registry() -> dict[str, ProviderConfig]:

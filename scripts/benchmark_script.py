@@ -1,21 +1,38 @@
+# ruff: noqa: E402 -- renai imports intentionally follow the sys.path bootstrap below.
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-# Add src to path if running from root or scripts/
-if (Path.cwd() / "src").exists():
-    sys.path.insert(0, str(Path.cwd() / "src"))
-elif (Path.cwd().parent / "src").exists():
-    sys.path.insert(0, str(Path.cwd().parent / "src"))
+# Add src to path, resolved from this file so the script runs standalone
+# from any cwd (pinned by tests/test_benchmark_script_smoke.py, #374).
+# A copy moved outside the repo tree fails here with a clear message
+# instead of a bare ModuleNotFoundError (#382).
+_SRC_DIR = Path(__file__).resolve().parent.parent / "src"
+if not (_SRC_DIR / "renai").is_dir():
+    sys.exit(
+        f"Cannot run {Path(__file__).name}: expected renai source at {_SRC_DIR / 'renai'}, "
+        "but it does not exist. Run this script from inside the renAI repo tree."
+    )
+sys.path.insert(0, str(_SRC_DIR))
 
 from renai.processors.orchestrator import collect_files
+from renai.processors.text_extractor import SUPPORTED_EXTENSIONS
 
 
 class MockProcessor:
     @property
     def supported_extensions(self):
-        return {".pdf", ".epub", ".mobi", ".docx", ".txt", ".md"}
+        # The production extension set, not a hand-copied subset: the
+        # benchmark must track SUPPORTED_EXTENSIONS drift automatically
+        # (pinned by tests/test_benchmark_script_smoke.py).
+        return SUPPORTED_EXTENSIONS
+
+    def quarantine_contains(self, _path: Path) -> bool:
+        # collect_files queries the quarantine index on every supported file;
+        # the benchmark tree has no quarantine folders (see
+        # orchestrator.collect_files for the interface contract).
+        return False
 
 
 def setup_dummy_files(root_dir: Path, num_dirs: int, num_files_per_dir: int, num_root_files: int):
@@ -55,4 +72,14 @@ def run_benchmark():
 
 
 if __name__ == "__main__":
+    # Early exit so direct invocation (relative/./symlink paths) can be
+    # smoke-tested without building the 55k-file benchmark tree (#382).
+    # Checked after the imports above: --help still exercises the bootstrap.
+    if "--help" in sys.argv[1:] or "-h" in sys.argv[1:]:
+        print(
+            "Usage: python scripts/benchmark_script.py\n"
+            "Runs the collect_files benchmark over a synthetic 55k-file tree; "
+            "takes no arguments."
+        )
+        raise SystemExit(0)
     run_benchmark()
