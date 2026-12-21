@@ -156,6 +156,37 @@ class TextExtractor:
         """Return and clear the dry-run quarantine folder recorded for ``file_path``, if any."""
         return self._dry_run_quarantined.pop(file_path, None)
 
+    def settings_fingerprint(self, text_length: int | None = None) -> str:
+        """Fingerprint of every setting that changes the text this extractor produces.
+
+        Engine-owned seam (#354): mirrors the fingerprint ``extract()`` embeds
+        in its cache key so callers can gate derived artifacts (metadata cache
+        rows) on exactly the text cache's freshness contract.
+        """
+        ocr = self.ocr_engine.text_cache_fingerprint_inputs()
+        return text_settings_fingerprint(
+            text_length=text_length if text_length is not None else self.target_length,
+            extraction_mode=self.text_extraction_mode,
+            head_ratio=self.head_ratio,
+            extraction_pages=self.extraction_pages,
+            extractor=self.extractor_name,
+            min_sufficient_text=self.min_sufficient_text,
+            max_text_read_size=self.max_text_read_size,
+            # Engine-owned OCR knobs arrive through one explicit seam; explicit
+            # kwargs keep any future field drift a type error.
+            ocr_lang=ocr.ocr_lang,
+            ocr_dpi=ocr.ocr_dpi,
+            ocr_psm=ocr.ocr_psm,
+            ocr_enhanced=ocr.ocr_enhanced,
+            use_mutool=ocr.use_mutool,
+            ocr_head_pages=ocr.ocr_head_pages,
+            ocr_tail_pages=ocr.ocr_tail_pages,
+            subprocess_timeout=ocr.subprocess_timeout,
+            mutool_path=ocr.mutool_path,
+            skip_scan_files=self.skip_scan_files,
+            move_scan_failures=self.move_scan_failures,
+        )
+
     async def extract(
         self,
         file_path: Path,
@@ -202,32 +233,10 @@ class TextExtractor:
             # pages, extractor backend, sufficiency threshold, plain-text read
             # cap, OCR language/DPI/PSM, and the quarantine flags
             # skip_scan_files/move_scan_failures, #360).
-            ocr = self.ocr_engine.text_cache_fingerprint_inputs()
             cache_key = TextCacheKey(
                 file_hash=file_hash,
                 fallback=fallback.value,
-                settings_fingerprint=text_settings_fingerprint(
-                    text_length=target_length,
-                    extraction_mode=self.text_extraction_mode,
-                    head_ratio=self.head_ratio,
-                    extraction_pages=self.extraction_pages,
-                    extractor=self.extractor_name,
-                    min_sufficient_text=self.min_sufficient_text,
-                    max_text_read_size=self.max_text_read_size,
-                    # Engine-owned OCR knobs arrive through one explicit seam;
-                    # explicit kwargs keep any future field drift a type error.
-                    ocr_lang=ocr.ocr_lang,
-                    ocr_dpi=ocr.ocr_dpi,
-                    ocr_psm=ocr.ocr_psm,
-                    ocr_enhanced=ocr.ocr_enhanced,
-                    use_mutool=ocr.use_mutool,
-                    ocr_head_pages=ocr.ocr_head_pages,
-                    ocr_tail_pages=ocr.ocr_tail_pages,
-                    subprocess_timeout=ocr.subprocess_timeout,
-                    mutool_path=ocr.mutool_path,
-                    skip_scan_files=self.skip_scan_files,
-                    move_scan_failures=self.move_scan_failures,
-                ),
+                settings_fingerprint=self.settings_fingerprint(text_length=target_length),
             )
 
             cached_text = await asyncio.to_thread(read_text_cache, cache_key)
