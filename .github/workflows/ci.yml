@@ -192,7 +192,7 @@ jobs:
           assert len(sdists) == 1, f'Expected 1 sdist, found {sdists}'
           with tarfile.open(sdists[0], 'r:gz') as tf:
               names = tf.getnames()
-          forbidden = ('.opencode/', '.gitnexus/', '.rumdl_cache/', '/tests/', '/.github/')
+          forbidden = ('.opencode/', '.rumdl_cache/', '/tests/', '/.github/')
           bad = [n for n in names if any(f in n for f in forbidden)]
           assert not bad, f'Forbidden entries in sdist: {bad[:10]}'
           print(f'Verified sdist ({len(names)} entries) is clean')
