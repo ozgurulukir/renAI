@@ -113,14 +113,11 @@ _plan/
 .mimosa/
 TECH_DEBT_AUDIT.md
 docs/audit/
-# docs/history/ itself is tracked (archived docs from tracked files, issue #200);
-# only its local-only subcontent is ignored:
-docs/history/artifacts/
-docs/history/p0-fixes-report.md
+# docs/history/ is local-only (verdict artifacts, not tracked):
+docs/history/
 
 # Local AI agent tooling
 .claude/
 CLAUDE.md
 .opencode/
-.gitnexus/
 .rumdl_cache/
