@@ -1,0 +1,204 @@
+/* Subtle polish layer over Material for MkDocs (light & dark aware). */
+
+/* Hide floating edit icon on the landing page hero; keep it on doc pages */
+.md-content:has(.renai-home) .md-content__button {
+  display: none;
+}
+
+/* Hero header on the landing page */
+.renai-hero {
+  padding: 2rem 0 1.75rem;
+  border-bottom: 1px solid var(--md-default-fg-color--lightest);
+  margin-bottom: 2rem;
+}
+
+.renai-hero__eyebrow {
+  display: inline-block;
+  margin: 0 0 0.75rem;
+  padding: 0.2rem 0.65rem;
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--md-primary-fg-color);
+  background-color: color-mix(in srgb, var(--md-primary-fg-color) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--md-primary-fg-color) 24%, transparent);
+  border-radius: 999px;
+}
+
+[data-md-color-scheme="slate"] .renai-hero__eyebrow {
+  color: #a5b4fc;
+  background-color: rgba(129, 140, 248, 0.14);
+  border-color: rgba(129, 140, 248, 0.3);
+}
+
+.md-typeset .renai-hero h1 {
+  margin: 0 0 0.85rem;
+  font-size: clamp(1.55rem, 3.2vw, 2.35rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  color: var(--md-default-fg-color);
+}
+
+.md-typeset .renai-hero__lead {
+  max-width: 44rem;
+  margin: 0 0 0.75rem;
+  font-size: clamp(0.84rem, 1.3vw, 0.94rem);
+  line-height: 1.62;
+  color: var(--md-default-fg-color--light);
+}
+
+.md-typeset .renai-hero__lead strong {
+  color: var(--md-default-fg-color);
+}
+
+.md-typeset .renai-hero__sub {
+  max-width: 44rem;
+  margin: 0 0 1.35rem;
+  font-size: clamp(0.75rem, 1.1vw, 0.82rem);
+  line-height: 1.62;
+  color: var(--md-default-fg-color--light);
+}
+
+.md-typeset .renai-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin: 0;
+}
+
+.md-typeset .renai-hero__actions .md-button {
+  margin: 0;
+  border-radius: 0.35rem;
+  font-weight: 600;
+  padding: 0.55rem 1.15rem;
+}
+
+/* Balanced, crisp grid cards */
+.md-typeset .grid.cards > ul {
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 0.9rem;
+}
+
+.md-typeset .grid.cards > ul > li {
+  display: flex;
+  flex-direction: column;
+  padding: 1rem 1.15rem;
+  border-radius: 0.45rem;
+  border-color: var(--md-default-fg-color--lightest);
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+
+.md-typeset .grid.cards > ul > li:hover {
+  border-color: color-mix(in srgb, var(--md-primary-fg-color) 45%, transparent);
+  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.25);
+  transform: translateY(-1px);
+}
+
+[data-md-color-scheme="slate"] .md-typeset .grid.cards > ul > li:hover {
+  border-color: rgba(129, 140, 248, 0.55);
+  box-shadow: 0 8px 24px -12px rgba(0, 0, 0, 0.55);
+}
+
+.md-typeset .grid.cards > ul > li > p:first-child {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+}
+
+.md-typeset .grid.cards > ul > li > hr {
+  margin: 0.2rem 0 0.65rem;
+  border-color: var(--md-default-fg-color--lightest);
+}
+
+.md-typeset .grid.cards > ul > li > p:last-child {
+  margin-bottom: 0;
+  color: var(--md-default-fg-color--light);
+  font-size: 0.74rem;
+  line-height: 1.6;
+}
+
+.md-typeset .grid.cards > ul > li > p:last-child code {
+  white-space: nowrap;
+}
+
+.md-typeset .grid.cards > ul > li .twemoji.lg {
+  color: var(--md-primary-fg-color);
+  flex-shrink: 0;
+}
+
+[data-md-color-scheme="slate"] .md-typeset .grid.cards > ul > li .twemoji.lg {
+  color: #a5b4fc;
+}
+
+/* Compact link lists inside Explore cards */
+.md-typeset .grid.cards > ul > li > ul {
+  margin: 0.15rem 0 0;
+  padding-left: 1rem;
+  font-size: 0.78rem;
+  line-height: 1.85;
+}
+
+.md-typeset .grid.cards > ul > li > ul > li {
+  margin: 0;
+}
+
+/* Naming patterns table readability (span full content width) */
+.md-typeset .renai-patterns .md-typeset__scrollwrap,
+.md-typeset .renai-patterns .md-typeset__table,
+.md-typeset .renai-patterns table {
+  width: 100%;
+  display: block;
+}
+
+.md-typeset .renai-patterns table {
+  display: table;
+}
+
+.md-typeset .renai-patterns th:first-child,
+.md-typeset .renai-patterns td:first-child {
+  white-space: nowrap;
+  width: 1%;
+  padding-right: 1.5rem;
+}
+
+/* Slightly calmer vertical rhythm on landing page sections */
+.md-typeset .renai-home h2 {
+  margin-top: 2.2rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.md-typeset .renai-caption {
+  margin-top: -0.45rem;
+  font-size: 0.76rem;
+  color: var(--md-default-fg-color--light);
+}
+
+@media (max-width: 44.9375em) {
+  .renai-hero {
+    padding: 1.25rem 0 1.25rem;
+  }
+
+  .md-typeset .grid.cards > ul {
+    grid-template-columns: 1fr;
+  }
+
+  .md-typeset .renai-patterns table {
+    display: block;
+    overflow-x: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .md-typeset .grid.cards > ul > li {
+    transition: none;
+  }
+
+  .md-typeset .grid.cards > ul > li:hover {
+    transform: none;
+  }
+}
