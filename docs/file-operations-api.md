@@ -3,7 +3,7 @@
 This reference documents the exception contract of the file-ops helpers exported from `renai`
 and `renai.file_ops`.
 
-> Return to the [README](../README.md) or browse the [Documentation Index](index.md).
+> Return to the [README](https://github.com/ozgurulukir/renAI/blob/main/README.md) or browse the [Documentation Index](index.md).
 
 ## Exported helpers
 

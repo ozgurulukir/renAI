@@ -3,7 +3,7 @@
 renAI uses a Zero-Code Defaults configuration system built on `pydantic-settings` and TOML files, allowing zero-config
 operation out of the box while supporting layered overrides.
 
-> Return to the [README](../README.md) or browse the [Documentation Index](index.md).
+> Return to the [README](https://github.com/ozgurulukir/renAI/blob/main/README.md) or browse the [Documentation Index](index.md).
 
 ## Configuration Directory Locations
 
@@ -35,7 +35,7 @@ Key files inside this directory:
 1. **CLI flags** (e.g., `--workers`, `--provider`)
 2. **Environment variables** (`RENAI_*` prefix)
 3. **User TOML**: `settings.toml` (deep-merged onto `[providers.*]`)
-4. **Package defaults**: [`settings.default.toml`](../src/renai/config/settings.default.toml)
+4. **Package defaults**: [`settings.default.toml`](https://github.com/ozgurulukir/renAI/blob/main/src/renai/config/settings.default.toml)
 
 If `settings.toml` contains a syntax or validation error, renAI stops startup and reports the offending file or field
 rather than silently running on defaults.
@@ -74,7 +74,7 @@ blank higher-precedence value therefore falls through to the next source instead
 ### `RENAI_*` Settings Reference
 
 Every `AppSettings` field can be overridden via `RENAI_<FIELD_UPPER>` (source of truth:
-[`settings.default.toml`](../src/renai/config/settings.default.toml)).
+[`settings.default.toml`](https://github.com/ozgurulukir/renAI/blob/main/src/renai/config/settings.default.toml)).
 
 #### Provider & Model Selection
 
@@ -184,7 +184,7 @@ rows so files are reclassified under the new categories.
 ## Folder Rules (`folder_rules.toml`)
 
 Create `folder_rules.toml` in your user config directory (template:
-[`folder_rules.default.toml`](../src/renai/config/folder_rules.default.toml)) to customize categories and filename
+[`folder_rules.default.toml`](https://github.com/ozgurulukir/renAI/blob/main/src/renai/config/folder_rules.default.toml)) to customize categories and filename
 templates per folder.
 
 - **Prefix matching**: Subfolders inherit the rule; when multiple rules match, the deepest path wins. Matching is

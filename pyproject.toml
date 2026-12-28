@@ -87,6 +87,10 @@ dev = [
     "pyright>=1.1.409,<2",
 ]
 
+docs = [
+    "mkdocs-material>=9.5,<10",
+]
+
 [project.scripts]
 renai = "renai.cli:app"
 

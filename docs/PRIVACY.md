@@ -3,7 +3,7 @@
 
 This document outlines privacy considerations, data handling practices, and recommendations for using renAI securely.
 
-> Return to the [README](../README.md) or browse the [Documentation Index](index.md).
+> Return to the [README](https://github.com/ozgurulukir/renAI/blob/main/README.md) or browse the [Documentation Index](index.md).
 
 ---
 

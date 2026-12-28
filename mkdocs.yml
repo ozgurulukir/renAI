@@ -1,0 +1,90 @@
+site_name: renAI
+site_url: https://ozgurulukir.github.io/renAI/
+site_description: >-
+  renAI is an async-first Python CLI that renames and organizes PDFs, e-books, Office documents,
+  plain text, and images by extracting structured metadata with LLMs, OCR, and vision models.
+site_author: Ozgur Ulukir
+repo_name: ozgurulukir/renAI
+repo_url: https://github.com/ozgurulukir/renAI
+edit_uri: edit/main/docs/
+
+# docs/history/ is gitignored local-only verdict artifacts (see .gitignore); keep them out of the site.
+exclude_docs: |
+  history/
+
+theme:
+  name: material
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.tabs
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  font:
+    text: Inter
+    code: JetBrains Mono
+
+markdown_extensions:
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - attr_list
+  - md_in_html
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - toc:
+      permalink: true
+
+plugins:
+  - search
+
+extra:
+  version: "2.6.0"
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/ozgurulukir/renAI
+
+nav:
+  - Home: index.md
+  - Getting Started:
+      - Installation: installation.md
+      - Usage: usage.md
+      - How-to Guides: guides.md
+  - Reference:
+      - Configuration: configuration.md
+      - CLI Reference: cli-reference.md
+      - Caching Strategy: CACHING_STRATEGY.md
+      - File Operations API: file-operations-api.md
+  - Concepts:
+      - Architecture: architecture.md
+      - Privacy & Data Retention: PRIVACY.md
+      - Development Insights: insights.md
+      - FAQ & Troubleshooting: faq.md
+  - Changelog: changelog.md

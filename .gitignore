@@ -121,3 +121,6 @@ docs/history/
 CLAUDE.md
 .opencode/
 .rumdl_cache/
+
+# MkDocs build output
+site/

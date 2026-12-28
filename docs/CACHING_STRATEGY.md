@@ -2,7 +2,7 @@
 
 This document describes the intelligent caching system implemented in renAI, including how cache keys are generated, how provider-model awareness works, and how cache invalidation is handled.
 
-> Return to the [README](../README.md) or browse the [Documentation Index](index.md).
+> Return to the [README](https://github.com/ozgurulukir/renAI/blob/main/README.md) or browse the [Documentation Index](index.md).
 
 ---
 

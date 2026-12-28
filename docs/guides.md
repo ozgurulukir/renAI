@@ -3,7 +3,7 @@
 Task-focused recipes for common renAI workflows: vision vs. OCR fallbacks, image renaming, local LLMs, token budgeting,
 and model evaluation.
 
-> Return to the [README](../README.md), check the [CLI Reference](cli-reference.md), or browse the
+> Return to the [README](https://github.com/ozgurulukir/renAI/blob/main/README.md), check the [CLI Reference](cli-reference.md), or browse the
 > [Documentation Index](index.md).
 
 ## Choosing Between Vision Fallback and OCR

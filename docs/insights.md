@@ -2,7 +2,7 @@
 
 This document captures critical technical lessons and architectural insights discovered during the development of renAI.
 
-> Return to the [README](../README.md) or browse the [Documentation Index](index.md).
+> Return to the [README](https://github.com/ozgurulukir/renAI/blob/main/README.md) or browse the [Documentation Index](index.md).
 
 ## [Environment]: Windows AppData Nesting (platformdirs)
 
